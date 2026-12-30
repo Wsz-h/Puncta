@@ -109,6 +109,9 @@ Finder Sync extensions are sandboxed and unreliable for directly launching arbit
 
 Puncta uses its own bundle identifiers, URL scheme, settings path, and command directory. The Software Update page checks this project’s GitHub releases and links to the latest installer.
 
-## License and attribution
+## License and third-party acknowledgments
 
-Puncta is distributed under the MIT License. The original QuickRightMenu copyright and license notice are retained in [`LICENSE`](LICENSE), and the upstream project is credited above.
+Puncta is distributed under the MIT License. The original QuickRightMenu copyright and license notice are retained in [`LICENSE`](LICENSE).
+
+- Thanks to Liaowenbin for developing [QuickRightMenu](https://github.com/weaiw/QuickRightMenu), the upstream project.
+- Thanks to the [LINUX DO](https://linux.do) community for providing a platform for promotion and discussion.

@@ -50,6 +50,9 @@ Puncta 是一款 macOS 访达右键菜单工具。你可以在访达里快速新
 
 构建后的应用位于 `build/Puncta.app`，DMG 和 SHA-256 校验文件位于 `dist/`。运行 `./scripts/check.sh --ui` 可以使用独立的临时配置预览界面。
 
-## 开源许可
+## 许可证与第三方致谢
 
-Puncta 基于 Liaowenbin 的 [QuickRightMenu](https://github.com/weaiw/QuickRightMenu)，起点是上游提交 `c592416`。项目采用 MIT 许可，并在 [LICENSE](LICENSE) 中保留了上游版权声明。
+Puncta 采用 MIT 许可，并在 [LICENSE](LICENSE) 中保留了上游版权和许可声明。
+
+- 感谢 Liaowenbin 开发 [QuickRightMenu](https://github.com/weaiw/QuickRightMenu)。Puncta 基于该项目的上游提交 `c592416`。
+- 感谢 [LINUX DO](https://linux.do) 社区提供的推广和交流平台。
