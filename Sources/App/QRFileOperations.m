@@ -7,7 +7,7 @@
 #import <sys/stat.h>
 
 NSError *QRError(NSString *message) {
-    return [NSError errorWithDomain:@"QuickRightMenu" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
+    return [NSError errorWithDomain:@"Puncta" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
 }
 
 BOOL QRValidFilename(NSString *name) {

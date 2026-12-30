@@ -1,74 +1,40 @@
-# QuickRightMenu 功能清单
+# Puncta feature inventory
 
-## 1.6.0 本地开发版本
+## Version
 
-- 按所选文件类型过滤菜单；置顶与排序
-- 剪贴板文字保存为 TXT / Markdown，图片保存为 PNG
-- VS Code / Cursor / 常用应用 / 自选应用打开文件或文件夹
-- 批量重命名：前缀、后缀、查找替换、日期、序号，执行前预览与冲突检查
-- 图片最长边调整、目标体积压缩、元数据移除、文字水印
-- 可保存多个图片处理组合，指定尺寸、格式、体积、元数据、水印和输出目录
-- 导入文件和文件夹模板（包括 Office 文件），内置项目文件夹模板
-- 复制目录树，导出 Markdown / CSV 文件清单
-- 图片合成 PDF、PDF 合并、本地中英文 OCR
-- 后台批量处理、取消后续项目、逐项结果、最近操作窗口
-- 本次运行中最近一批移动/重命名的撤销；文件变化或原路径冲突时跳过并保留重试记录
-- 原生可执行回归检查：`./scripts/check.sh`
+Puncta `0.1.0` is based on the QuickRightMenu `1.6.0` development source at upstream commit `c592416`. See [GitHub Releases](https://github.com/Wsz-h/Puncta/releases) for published builds.
 
-行为限制和验证方式见 README；此版本尚未发布到 GitHub Release。
+## Available features
 
-## 1.5.7 已完成
+- Filter Finder menu actions by selection and file type, pin actions, and change ordering
+- Save clipboard text as TXT or Markdown and clipboard images as PNG
+- Open files and folders in VS Code, Cursor, a preferred app, a selected app, Terminal, iTerm2, or Warp
+- Batch rename with prefix, suffix, find and replace, date, or numbering, with preview and conflict checks
+- Resize images, compress to a target size, remove metadata, add text watermarks, and save processing presets
+- Import file and folder templates, including Office documents, and create a project folder template
+- Copy directory trees and export Markdown or CSV file inventories
+- Combine images into PDFs, merge PDFs, and recognize Chinese or English text locally with Apple Vision
+- Process batches in the background, cancel pending items, and inspect per-item results
+- Undo the latest successful move or rename batch in the current app session, with retry records for conflicts
+- Run native regression checks with `./scripts/check.sh`
 
-- 新建 TXT
-- 新建 Markdown
-- 新建 JSON
-- 新建 CSV
-- 新建 HTML
-- 新建 YAML
-- 新建 XML
-- 新建 Shell
-- 新建 Python
-- 新建 JavaScript
-- 新建 TypeScript
-- 新建 CSS
-- 新建 Word
-- 新建 Excel
-- 新建 PowerPoint
-- 复制路径
-- 复制文件名
-- 复制父目录
-- 复制 file URL
-- 复制 Markdown 链接
-- 复制到桌面 / 文稿 / 下载 / 图片 / 影片 / 音乐
-- 移动到桌面 / 文稿 / 下载 / 图片 / 影片 / 音乐
-- 复制到自选文件夹
-- 移动到自选文件夹
-- 批量重命名
-- 复制图片尺寸
-- 压缩图片
-- 转换 PNG / JPEG / WebP
-- 统计字数
-- 转 UTF-8
-- 快速预览纯文本
-- 自定义菜单开关
-- 文件模板设置
-- 常用目录设置
-- 终端偏好
-- 开机启动
-- 在终端打开
-- 设置界面
-- 首次启动权限指引
-- GitHub Release 更新检查
-- App 图标
+## Behavior and limits
 
-实现说明：
-- FinderSync 扩展只负责写入命令文件。
-- 主 App 常驻菜单栏并轮询命令文件执行动作。
-- 这个设计绕开了 FinderSync 沙盒对 `openURL` 和分布式通知的限制。
+- The settings window includes menu, file template, open-with, image processing preset, and permission pages. Existing settings are preserved when defaults are merged. Reset Menu changes menu preferences only.
+- Pinned actions appear at the top. Other actions remain grouped, and ordering affects actions within their groups. Mixed selections hide tools that cannot handle every selected item.
+- Image, PDF, text exports, and template creation keep originals and choose an unused output name. Resize and metadata-removal shortcuts save PNG files. Target-size compression saves JPEG. Animated or multipage images use their first frame.
+- A target of 1 MB means 1,000,000 bytes. JPEG compression may lower quality and dimensions to reach the target. If it cannot be met, the operation reports failure and does not save an oversized result. JPEG uses a white background for transparent pixels.
+- Image processing presets always produce a new image, in the chosen directory or an `已处理` folder beside each original. Watermarks are placed at the bottom. WebP writing depends on the macOS ImageIO encoder.
+- Imported templates are copied into managed storage. Removing a template sends its managed copy to Trash while leaving the source unchanged. The built-in project template creates `文档`, `素材`, `输出`, and `README.md`.
+- PDFs are merged in natural filename order. Encrypted, empty, or unreadable PDFs fail without altering inputs. OCR runs locally through Apple Vision.
+- Inventories include hidden entries and do not traverse symbolic links or package contents. CSV fields are quoted, and formula-like leading text is escaped for spreadsheet safety.
+- Cancellation stops later items. An in-progress copy or OCR request finishes first. Successful earlier items remain. PDF creation and inventory export are single output jobs.
+- Undo covers the most recent successful move or rename batch in the current app session. It refuses changed or replaced files and occupied original paths. It is not a persistent undo history.
+- External `puncta://` requests require confirmation. Normal Finder command-file actions do not.
 
-## 后续候选（本次未实现）
+## Later candidates
 
-- AI 命名和内容摘要：待真实使用场景明确后再定
-- 操作历史跨重启保留
-- 文本大小写转换与换行格式转换
-- 开机启动状态检测和修复
+- AI-assisted naming and content summaries after concrete use cases are defined
+- Operation history persisted across app restarts
+- Text case and line-ending conversion
+- Login item status detection and repair

@@ -5,21 +5,21 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>QuickRightMenu Extension</string>
+    <string>Puncta Extension</string>
     <key>CFBundleExecutable</key>
-    <string>QuickRightMenu Extension</string>
+    <string>Puncta Extension</string>
     <key>CFBundleIdentifier</key>
-    <string>com.liaowenbin.QuickRightMenu.Extension</string>
+    <string>com.puncta.macos.extension</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>QuickRightMenu Extension</string>
+    <string>Puncta Extension</string>
     <key>CFBundlePackageType</key>
     <string>XPC!</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.6.0</string>
+    <string>0.1.0</string>
     <key>CFBundleVersion</key>
-    <string>27</string>
+    <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSExtension</key>

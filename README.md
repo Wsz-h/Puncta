@@ -1,60 +1,47 @@
-# QuickRightMenu
+# Puncta
 
-QuickRightMenu is a lightweight macOS Finder right-click menu extension. It provides quick file creation, copy/move actions, file utilities, image tools, text tools, terminal launch, and an in-app settings window.
+**Curated actions, right where you need them.**
 
-The app is implemented with Objective-C and FinderSync, with a small resident menu bar app that executes commands requested by the Finder extension.
+Puncta is a macOS Finder right-click utility for file creation, paths, file operations, image and PDF tools, text utilities, and developer shortcuts. A small menu bar app handles actions requested by a Finder Sync extension.
+
+> Puncta is based on [QuickRightMenu](https://github.com/weaiw/QuickRightMenu) by Liaowenbin. This codebase started from upstream commit `c592416`, which contains QuickRightMenu's unreleased 1.6.0 development version. Puncta is an independent derivative project. The upstream MIT license and copyright notice are preserved in [`LICENSE`](LICENSE).
+
+## Download and install
+
+Download the DMG for **Apple Silicon Macs running macOS 13 or later** from [GitHub Releases](https://github.com/Wsz-h/Puncta/releases/latest).
+
+1. Open the DMG and drag Puncta to Applications.
+2. Open Puncta from Applications. The app uses an ad-hoc signature and is distributed without Apple notarization. If macOS blocks the first launch, open System Settings → Privacy & Security and choose **Open Anyway** for Puncta.
+3. In Puncta’s permission guide, open the Finder extension settings and enable **Puncta Extension**. Grant file access as needed for the Finder actions you use.
 
 ## Features
 
-- Context-aware menus: show tools matching the selected file types; pin actions and adjust their order
-- Create TXT, Markdown, JSON, CSV, HTML, YAML, XML, Shell, Python, JavaScript, TypeScript, CSS and Office files
-- Save clipboard text as TXT/Markdown or clipboard images as PNG
-- Import file/folder templates, including Office documents; create a project folder with documents, assets and output folders
-- Copy paths, names, parent directories, file URLs and Markdown links
-- Copy/move files to system folders, three favorite folders or a chosen destination
-- Open files/folders in VS Code, Cursor, a preferred app or a selected app; Terminal/iTerm2/Warp preferences
-- Batch rename with prefix/suffix, find-and-replace, date or numbering; preview and conflict checks before applying
-- Image dimensions, PNG/JPEG/WebP conversion, resizing, target-size JPEG compression, metadata removal and text watermarks
-- Save image processing combinations: size, format, target bytes, metadata, watermark and output directory
-- Combine images into a PDF, merge PDF documents, and recognize Chinese/English text from images locally
-- Copy a directory tree or export a Markdown/CSV file inventory
-- Text statistics, UTF-8 conversion and plain-text preview
-- Background batch processing, cancellation, per-file results and guarded undo for the most recent move/rename batch
-- Menu settings, login item, permission guide and GitHub Release update checks
+- Context-aware Finder menus with configurable actions, pins, and drag-to-reorder settings
+- Create common text, code, and Office files, or save clipboard text and images
+- Import file and folder templates, including a project-folder template
+- Copy paths, names, parent directories, file URLs, and Markdown links
+- Copy or move selected items to system folders, favorites, or a chosen destination
+- Add installed apps to Finder’s top-level context menu from Puncta’s menu settings
+- Batch rename with preview and conflict checks, plus guarded undo for the latest move or rename batch in the current app session
+- Convert, resize, compress, or watermark images and save reusable processing presets
+- Combine images into a PDF, merge PDFs, and recognize Chinese or English image text locally with Apple Vision
+- Copy directory trees or export Markdown and CSV inventories
+- Inspect text, convert to UTF-8, and preview plain text
+- Run batch operations in the background with cancellation and per-item results
 
-### Behavior and limits (1.6.0)
-
-- The settings window has **菜单**, **文件模板**, **打开方式** and **处理组合** pages. Existing feature switches, templates and favorites are preserved on upgrade. Reset Menu resets only menu preferences.
-- Pinned actions appear at the top. Other actions remain grouped; ordering affects actions within their group and groups by their first action. Mixed selections hide tools that cannot handle every selected item.
-- Image/PDF/text exports and template creation keep originals and choose an unused output name. Resizing and metadata-removal shortcuts save PNG files; target-size compression saves JPEG. Animated/multipage images use their first frame.
-- A target of 1 MB means 1,000,000 bytes. JPEG compression may lower quality and dimensions to reach it. If the target cannot be met, the operation reports a failure and does not save an oversized result. JPEG uses a white background for transparent pixels.
-- Image processing combinations always produce a new image, in the chosen directory or an `已处理` folder beside each original. Watermarks are placed at the bottom. WebP writing depends on the macOS ImageIO encoder and reports an error if unavailable.
-- Imported templates are copied into managed storage. Removing a template sends its managed copy to Trash; the source file is unchanged. The built-in project template creates `文档`, `素材`, `输出` and `README.md`.
-- PDFs are merged in natural filename order. Encrypted/empty/unreadable PDFs fail without altering inputs. OCR runs through Apple Vision on the Mac; no image is sent to an external service.
-- Inventories include hidden entries and do not traverse symbolic links or package contents. CSV fields are quoted and formula-like leading text is escaped for spreadsheet safety.
-- Cancellation stops later items; an in-progress file copy or OCR request finishes first. Successful earlier items remain. PDF creation and inventory export are single output jobs.
-- Undo covers the most recent successful move/rename batch **in this app session**. It refuses changed/replaced files and occupied original paths; failed undo entries can be retried. It is not a persistent undo history.
-- External `quickrightmenu://` requests require confirmation; normal Finder command-file actions do not.
+See [`FEATURES.md`](FEATURES.md) for the current development feature inventory and behavior details.
 
 ## Build
 
-Requirements:
-
-- macOS 13 or later
-- Xcode Command Line Tools
-- Python 3 with Pillow, used only to regenerate the app icon
-
-Build:
+Requirements are macOS 13 or later, Xcode Command Line Tools, and Python 3 with Pillow if you need to regenerate the app icon. The current build script targets Apple Silicon (`arm64`) and signs the app locally with an ad-hoc signature.
 
 ```bash
 ./scripts/build.sh
 ```
 
-The built app is generated at:
+The app bundle is generated at `build/Puncta.app`.
 
-```text
-build/QuickRightMenu.app
-```
+Run `./scripts/package.sh` to build the DMG and its SHA-256 checksum in `dist/`.
 
 ## Checks
 
@@ -62,58 +49,46 @@ build/QuickRightMenu.app
 ./scripts/check.sh
 ```
 
-The native assertion-based check uses temporary fixtures and a separate pasteboard. It exercises menu filtering/order and Finder-to-app command routing, settings persistence, clipboard export, rename/undo conflicts, templates, image output and metadata, PDF page counts, Chinese/English OCR, inventories, batch results and cancellation. It does not install or enable the Finder extension.
+The native assertion-based check uses temporary fixtures and a separate pasteboard. It covers menu filtering and ordering, command routing, settings persistence, clipboard export, rename and undo conflicts, templates, image output and metadata, PDF page counts, Chinese and English OCR, inventories, batch results, and cancellation. It does not install or enable the Finder extension.
 
-To inspect the settings UI using isolated temporary settings:
+To inspect the settings UI with isolated temporary settings:
 
 ```bash
 ./scripts/check.sh --ui
 ```
 
-## Install Locally
+## Install a local development build
 
-For most users, download the latest `QuickRightMenu-*-macOS.zip` from GitHub Releases, unzip it, move `QuickRightMenu.app` to `/Applications`, open it once, then enable the Finder extension in System Settings if macOS asks.
-
-On first launch, QuickRightMenu opens a permission guide inside the app. Follow it to enable the Finder extension, add Full Disk Access, and restart Finder.
-
-QuickRightMenu also checks GitHub Releases for updates at launch and shows an in-app update page when a newer version is available.
-
-For local development builds:
-
-Copy the built app somewhere stable, then register and enable the FinderSync extension:
+Build the app, copy it to a stable location, and register the Finder Sync extension:
 
 ```bash
-cp -R build/QuickRightMenu.app /Applications/QuickRightMenu.app
-pluginkit -a "/Applications/QuickRightMenu.app/Contents/PlugIns/QuickRightMenu Extension.appex"
-pluginkit -e use -i com.liaowenbin.QuickRightMenu.Extension
-open /Applications/QuickRightMenu.app
+cp -R build/Puncta.app /Applications/Puncta.app
+pluginkit -a "/Applications/Puncta.app/Contents/PlugIns/Puncta Extension.appex"
+pluginkit -e use -i com.puncta.macos.extension
+open /Applications/Puncta.app
 killall Finder
 ```
 
-If macOS still does not show the menu, check:
+If the Finder menu does not appear, inspect the registered Finder Sync extensions with:
 
 ```bash
 pluginkit -m -p com.apple.FinderSync -v
 ```
 
+On first launch, Puncta shows a permission guide. Complete the Finder extension and file-access steps shown there, then restart Finder.
+
 ## Architecture
 
-FinderSync extensions are sandboxed and are unreliable for directly launching arbitrary workflows from menu actions. QuickRightMenu uses a command-file bridge:
+Finder Sync extensions are sandboxed and unreliable for directly launching arbitrary workflows from menu actions. Puncta uses a command-file bridge:
 
-1. The FinderSync extension writes a `.cmd` file into the shared app container.
-2. The menu bar app polls that folder.
-3. The menu bar app validates the command and performs file operations in background batches.
+1. The Finder Sync extension writes a `.cmd` file into its app container.
+2. The menu bar app polls the command directory.
+3. The app validates the command and performs file operations in background batches.
 
-`Sources/Shared/QRFeatures.h` defines stable feature keys, menu actions and context rules for both processes. `Sources/App/QRFileOperations.m` contains file/image/PDF/OCR operations, shared by the app and executable checks. Paths in new commands use a JSON array so filenames containing newlines survive the bridge; legacy newline-delimited commands remain readable.
+[`Sources/Shared/QRFeatures.h`](Sources/Shared/QRFeatures.h) defines menu actions and context rules shared by the settings UI and Finder extension. [`Sources/App/QRFileOperations.m`](Sources/App/QRFileOperations.m) contains file, image, PDF, and OCR operations. Paths in new commands use a JSON array so filenames containing newlines survive the bridge.
 
-This keeps Finder menu handling small and avoids depending on blocked `openURL` or distributed notification behavior inside FinderSync.
+Puncta uses its own bundle identifiers, URL scheme, settings path, and command directory. The Software Update page checks this project’s GitHub releases and links to the latest installer.
 
-## Notes
+## License and attribution
 
-- Bundle identifiers intentionally use `QuickRightMenu` for compatibility with existing local settings and FinderSync registration.
-- The user-facing product name is `QuickRightMenu`.
-- Office files are generated as minimal valid OpenXML packages.
-
-## License
-
-MIT
+Puncta is distributed under the MIT License. The original QuickRightMenu copyright and license notice are retained in [`LICENSE`](LICENSE), and the upstream project is credited above.

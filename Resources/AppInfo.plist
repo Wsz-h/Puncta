@@ -5,11 +5,11 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>zh_CN</string>
     <key>CFBundleDisplayName</key>
-    <string>QuickRightMenu</string>
+    <string>Puncta</string>
     <key>CFBundleExecutable</key>
-    <string>QuickRightMenu</string>
+    <string>Puncta</string>
     <key>CFBundleIdentifier</key>
-    <string>com.liaowenbin.QuickRightMenu</string>
+    <string>com.puncta.macos</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>CFBundleURLTypes</key>
@@ -18,23 +18,23 @@
             <key>CFBundleTypeRole</key>
             <string>Editor</string>
             <key>CFBundleURLName</key>
-            <string>QuickRightMenu Command URL</string>
+            <string>Puncta Command URL</string>
             <key>CFBundleURLSchemes</key>
             <array>
-                <string>quickrightmenu</string>
+                <string>puncta</string>
             </array>
         </dict>
     </array>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>QuickRightMenu</string>
+    <string>Puncta</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.6.0</string>
+    <string>0.1.0</string>
     <key>CFBundleVersion</key>
-    <string>27</string>
+    <string>1</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>LSUIElement</key>

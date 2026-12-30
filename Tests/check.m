@@ -10,6 +10,9 @@
 @interface QRTestDelegate : QRAppDelegate
 @property(nonatomic, strong) NSURL *testDirectory;
 @property(nonatomic, copy) NSString *lastError;
+@property(nonatomic, copy) NSString *lastOpenAction;
+@property(nonatomic, copy) NSString *lastOpenApplicationIdentifier;
+@property(nonatomic, copy) NSArray<NSString *> *lastOpenedPaths;
 @property(nonatomic, strong) NSPasteboard *testPasteboard;
 @end
 @implementation QRTestDelegate
@@ -18,6 +21,11 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {}
 - (void)log:(NSString *)message {}
 - (NSPasteboard *)pasteboard { return self.testPasteboard; }
+- (void)openPaths:(NSArray<NSString *> *)paths directory:(NSURL *)directory action:(NSString *)action customApplicationID:(NSString *)customApplicationID {
+    self.lastOpenAction = action;
+    self.lastOpenApplicationIdentifier = customApplicationID;
+    self.lastOpenedPaths = paths;
+}
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)app { return [NSProcessInfo.processInfo.arguments containsObject:@"--ui"]; }
 - (void)applicationWillTerminate:(NSNotification *)notification { [[NSFileManager defaultManager] removeItemAtURL:self.testDirectory error:NULL]; }
 @end
@@ -45,7 +53,7 @@ static NSURL *FixtureImage(NSURL *directory, NSString *name, BOOL text) {
     if (text) {
         CTFontRef font = CTFontCreateWithName(CFSTR("Helvetica"), 100, NULL);
         CGColorRef black = CGColorCreateGenericRGB(0, 0, 0, 1);
-        NSAttributedString *string = [[NSAttributedString alloc] initWithString:@"QuickRightMenu 2026" attributes:@{(id)kCTFontAttributeName: (__bridge id)font, (id)kCTForegroundColorAttributeName: (__bridge id)black}];
+        NSAttributedString *string = [[NSAttributedString alloc] initWithString:@"Puncta 2026" attributes:@{(id)kCTFontAttributeName: (__bridge id)font, (id)kCTForegroundColorAttributeName: (__bridge id)black}];
         CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)string);
         CGContextSetTextPosition(ctx, 50, 200); CTLineDraw(line, ctx);
         CFRelease(line);
@@ -83,11 +91,22 @@ static void WaitForBatch(QRTestDelegate *delegate) {
     CHECK(!delegate.busy, @"background batch completed");
 }
 
+static void CheckCardAlignment(NSView *view) {
+    if ([view isKindOfClass:NSBox.class]) {
+        NSBox *box = (NSBox *)view;
+        if (box.boxType == NSBoxCustom) {
+            NSPoint origin = [box.contentView convertPoint:NSZeroPoint toView:nil];
+            CHECK(origin.x == round(origin.x) && origin.y == round(origin.y), @"settings card content aligns to whole points on 1x displays");
+        }
+    }
+    for (NSView *child in view.subviews) CheckCardAlignment(child);
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         NSApplication *application = [NSApplication sharedApplication];
         QRTestDelegate *delegate = [[QRTestDelegate alloc] init]; application.delegate = delegate;
-        NSURL *root = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"QuickRightMenu-check-" stringByAppendingString:NSUUID.UUID.UUIDString]]];
+        NSURL *root = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"Puncta-check-" stringByAppendingString:NSUUID.UUID.UUIDString]]];
         NSFileManager *fm = NSFileManager.defaultManager;
         CHECK([fm createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:NULL], @"create isolated test directory");
         delegate.testDirectory = root; delegate.testPasteboard = [NSPasteboard pasteboardWithUniqueName]; delegate.settings = [[delegate defaultSettings] mutableCopy]; delegate.undoRecords = @[];
@@ -173,7 +192,7 @@ int main(int argc, const char *argv[]) {
         CHECK(!properties[(id)kCGImagePropertyGPSDictionary], @"GPS metadata stripped");
         NSURL *small = QRProcessImage(image, root, @{@"format": @"jpg", @"targetBytes": @102400, @"stripMetadata": @YES}, nil, &error);
         CHECK(small && [[fm attributesOfItemAtPath:small.path error:NULL][NSFileSize] unsignedIntegerValue] <= 102400, @"target file size respected");
-        NSURL *watermark = QRProcessImage(image, root, @{@"format": @"png", @"maxSide": @500, @"watermark": @"QuickRightMenu 测试", @"stripMetadata": @YES}, nil, &error);
+        NSURL *watermark = QRProcessImage(image, root, @{@"format": @"png", @"maxSide": @500, @"watermark": @"Puncta 测试", @"stripMetadata": @YES}, nil, &error);
         CHECK(watermark && QRPathExists(watermark.path), @"watermark export");
         CHECK(!QRProcessImage(image, root, @{@"format": @"png", @"targetBytes": @100}, nil, &error), @"invalid image target rejected");
         CHECK(!QRProcessImage(image, root, @{@"format": @"jpg"}, cancelled, &error), @"image cancellation");
@@ -190,6 +209,19 @@ int main(int argc, const char *argv[]) {
         delegate.settings[@"menuOrder"] = @[@"imageOCR", @"newTxt"];
         [delegate saveSettings]; delegate.settings = [[delegate loadSettings] mutableCopy];
         CHECK([delegate.settings[@"pinnedFeatures"] containsObject:@"copyPath"] && [delegate.settings[@"imagePresets"] count] == 1, @"settings persist new data and preserve defaults");
+        NSTextField *status = [NSTextField labelWithString:@""];
+        [delegate updatePermissionStatus:status available:@YES];
+        CHECK([status.textColor isEqual:NSColor.systemGreenColor], @"granted permission is green");
+        [delegate updatePermissionStatus:status available:@NO];
+        CHECK(![status.textColor isEqual:NSColor.systemGreenColor], @"revoked permission clears green");
+        [delegate updatePermissionStatus:status available:nil];
+        CHECK([status.stringValue isEqualToString:@"无法检测"], @"unknown permission is distinct");
+        NSMutableSet *fileIcons = [NSMutableSet set];
+        for (NSDictionary *row in QRFeatureRows()) {
+            CHECK(QRFeatureIcon(row).TIFFRepresentation.length && QRCategoryIcon(row[@"category"]).TIFFRepresentation.length, @"menu icons render");
+            if ([row[@"tag"] integerValue] <= 42015) [fileIcons addObject:QRFeatureIcon(row).TIFFRepresentation];
+        }
+        CHECK(fileIcons.count == 15, @"each new document type has a distinct icon");
         __block NSArray *results = nil;
         [delegate runBatch:@"Batch check" items:@[a.path, @"/missing"] operation:^NSDictionary *(NSString *path, NSProgress *progress, NSError **failure) {
             if (!QRPathExists(path)) { *failure = QRError(@"expected failure"); return nil; }
@@ -216,13 +248,37 @@ int main(int argc, const char *argv[]) {
         CHECK([menu.itemArray.firstObject.title containsString:@"1920"], @"Finder menu puts pinned action first");
         CHECK([menu itemWithTitle:@"文本工具"] == nil, @"Finder image menu excludes text group");
         [finder handleMenuItem:menu.itemArray.firstObject];
-        CHECK([finder.lastCommand hasPrefix:@"quickrightmenu://image-resize?"], @"Finder action encodes correct command");
+        CHECK([finder.lastCommand hasPrefix:@"puncta://image-resize?"], @"Finder action encodes correct command");
         [delegate handleCommandURLString:finder.lastCommand source:@"command file"]; WaitForBatch(delegate);
         CHECK([ImageProperties(delegate.jobOutputs.firstObject)[(id)kCGImagePropertyPixelHeight] integerValue] == 1920, @"Finder-to-app image action end to end");
+        NSString *applicationID = @"puncta-test-editor";
+        finder.testSettings = @{
+            @"customOpenApplications": @[@{@"id": applicationID, @"name": @"Test Editor", @"path": @"/System/Applications/TextEdit.app"}],
+            @"menuOrder": @[@"openChoose"]
+        };
+        finder.testSelection = @[image];
+        menu = [finder menuForMenuKind:FIMenuKindContextualMenuForItems];
+        NSMenuItem *customOpen = [menu itemWithTitle:@"用 Test Editor 打开"];
+        CHECK(customOpen != nil, @"Finder lists each configured custom application");
+        CHECK([menu itemAtIndex:1].hasSubmenu, @"Finder groups immediately follow custom apps without a blank row");
+        [finder handleMenuItem:customOpen];
+        NSURLComponents *customCommand = [NSURLComponents componentsWithString:finder.lastCommand];
+        NSMutableDictionary *customParameters = [NSMutableDictionary dictionary];
+        for (NSURLQueryItem *item in customCommand.queryItems) if (item.name && item.value) customParameters[item.name] = item.value;
+        CHECK([customCommand.host isEqualToString:@"open-custom"] && [customParameters[@"app"] isEqualToString:applicationID] && [QRPathsFromString(customParameters[@"paths"]) isEqualToArray:@[image.path]], @"custom application command preserves app ID and selected paths");
+        [delegate handleCommandURLString:finder.lastCommand source:@"command file"];
+        CHECK([delegate.lastOpenAction isEqualToString:@"open-custom"] && [delegate.lastOpenApplicationIdentifier isEqualToString:applicationID] && [delegate.lastOpenedPaths isEqualToArray:@[image.path]], @"custom application command reaches the selected-app route");
+        finder.testSelection = @[image, a];
+        [finder handleMenuItem:customOpen];
+        [delegate handleCommandURLString:finder.lastCommand source:@"command file"];
+        CHECK(([delegate.lastOpenedPaths isEqualToArray:@[image.path, a.path]]), @"custom open preserves multiple selections");
         finder.testSelection = @[a]; menu = [finder menuForMenuKind:FIMenuKindContextualMenuForItems];
         CHECK([menu itemWithTitle:@"图片工具"] == nil && [menu itemWithTitle:@"文本工具"] != nil, @"Finder text selection menu");
         finder.testSelection = @[]; menu = [finder menuForMenuKind:FIMenuKindContextualMenuForContainer];
         CHECK([menu itemWithTitle:@"复制到"] == nil && [menu itemWithTitle:@"新建文件"] != nil, @"Finder background menu");
+        [finder handleMenuItem:[menu itemWithTitle:@"用 Test Editor 打开"]];
+        [delegate handleCommandURLString:finder.lastCommand source:@"command file"];
+        CHECK(delegate.lastOpenedPaths.count == 0 && [delegate.lastOpenApplicationIdentifier isEqualToString:applicationID], @"background open uses current folder");
         finder.testSelection = @[[NSURL fileURLWithPath:weird]];
         CHECK([QRPathsFromString([finder selectedPathsString]).firstObject isEqual:weird], @"Finder bridge carries newline filename unchanged");
         [delegate showTextStatsForPaths:a.path directory:root]; WaitForBatch(delegate);
@@ -231,7 +287,46 @@ int main(int argc, const char *argv[]) {
         [delegate.testPasteboard releaseGlobally];
         delegate.settingsPage = @"menu"; [delegate showSettings:nil];
         CHECK(delegate.menuScrollView.documentView.frame.size.height > 378, @"menu settings contains all items in scroll area");
-        for (NSString *page in @[@"templates", @"presets", @"terminal", @"favorites", @"permissions", @"login", @"update"]) { delegate.settingsPage = page; [delegate rebuildSettingsWindow]; }
+        NSWindow *settingsWindow = delegate.settingsWindow;
+        for (NSScreen *screen in NSScreen.screens) {
+            NSRect visible = screen.visibleFrame;
+            [settingsWindow setFrameTopLeftPoint:NSMakePoint(NSMinX(visible) + 20, NSMaxY(visible) - 20)];
+            NSRect original = settingsWindow.frame;
+            for (NSString *page in @[@"templates", @"presets", @"terminal", @"favorites", @"permissions", @"login", @"update"]) {
+                NSButton *navigation = [NSButton new];
+                navigation.identifier = page;
+                [delegate settingNavigationClicked:navigation];
+                [settingsWindow.contentView layoutSubtreeIfNeeded];
+                CheckCardAlignment(settingsWindow.contentView);
+                CHECK(delegate.settingsWindow == settingsWindow && NSEqualRects(settingsWindow.frame, original), @"navigation preserves window and screen position");
+            }
+        }
+        NSLog(@"Verified settings navigation across %lu screens", (unsigned long)NSScreen.screens.count);
+        delegate.settingsPage = @"terminal";
+        [delegate rebuildSettingsWindow];
+        CHECK([delegate.settings[@"customOpenApplications"] count] == 0, @"no applications added automatically");
+        CHECK(![delegate.terminalPopup itemWithTitle:@"Pebrel"], @"Pebrel is opt-in");
+        NSURL *pebrel = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:@"io.github.kuddev.pebrel"];
+        if (pebrel) {
+            CHECK([delegate registerOpenApplication:pebrel] && ![delegate registerOpenApplication:pebrel], @"Pebrel appears once");
+            [delegate rebuildSettingsWindow];
+            [delegate.terminalPopup selectItemWithTitle:@"Pebrel"];
+            [delegate saveTerminalPage:nil];
+            CHECK([[[delegate loadSettings] objectForKey:@"terminalPreference"] isEqual:@"pebrel"], @"Pebrel preference persists");
+            finder.testSettings = delegate.settings;
+            NSMenu *background = [finder menuForMenuKind:FIMenuKindContextualMenuForContainer];
+            CHECK([background itemWithTitle:@"用 Pebrel 打开"].image != nil, @"Pebrel has a top-level icon");
+            NSArray *folders = QROpenTargets(@[a.path, image.path, root.path], root, pebrel);
+            CHECK(folders.count == 1 && [[folders.firstObject path] isEqual:root.path], @"terminal receives each selected directory once");
+            CHECK([QROpenTargets(@[], root, pebrel).firstObject isEqual:root], @"background passes current directory");
+        }
+        delegate.settingsPage = @"permissions";
+        [delegate rebuildSettingsWindow];
+        CHECK(delegate.permissionTimer.valid && delegate.finderStatus && delegate.diskStatus, @"permission page starts monitoring");
+        [delegate.settingsWindow close];
+        CHECK(!delegate.permissionTimer.valid, @"closing settings stops monitoring");
+        [delegate showSettings:nil];
+        CHECK(delegate.permissionTimer.valid, @"reopening settings resumes monitoring");
         [delegate.settingsWindow close]; [delegate.jobWindow close];
         CHECK([fm removeItemAtURL:root error:&error], @"remove test fixture directory");
         NSLog(@"PASS: menu/settings, paths, collision-safe writes, rename/undo, templates, manifests, images, PDF, OCR, background batches and cancellation");

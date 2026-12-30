@@ -1,17 +1,143 @@
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
+#import <FinderSync/FinderSync.h>
+#import <fcntl.h>
+#import <unistd.h>
 #import <ImageIO/ImageIO.h>
 #import "../Shared/QRFeatures.h"
+#import "../Shared/QRMenuIcons.h"
 #import "QRFileOperations.h"
 
-static NSString * const QRProductName = @"QuickRightMenu";
-static NSString * const QRProductVersion = @"1.6.0";
-static NSString * const QRLatestReleaseAPI = @"https://api.github.com/repos/weaiw/QuickRightMenu/releases/latest";
-static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMenu/releases/latest";
+static NSString * const QRProductName = @"Puncta";
+static NSString * const QRProductVersion = @"0.1.0";
+static NSString * const QRLatestReleaseAPI = @"https://api.github.com/repos/Wsz-h/Puncta/releases/latest";
+static NSString * const QRReleasesURL = @"https://github.com/Wsz-h/Puncta/releases/latest";
 
-@interface QRAppDelegate : NSObject <NSApplicationDelegate>
+static NSArray<NSDictionary *> *QRTerminals(void) {
+    return @[
+        @{@"key": @"terminal", @"name": @"Terminal", @"bundle": @"com.apple.Terminal"},
+        @{@"key": @"iterm", @"name": @"iTerm2", @"bundle": @"com.googlecode.iterm2"},
+        @{@"key": @"warp", @"name": @"Warp", @"bundle": @"dev.warp.Warp-Stable"},
+        @{@"key": @"pebrel", @"name": @"Pebrel", @"bundle": @"io.github.kuddev.pebrel"}
+    ];
+}
+
+static NSArray<NSURL *> *QROpenTargets(NSArray<NSString *> *paths, NSURL *directory, NSURL *application) {
+    if (!paths.count) return @[directory];
+    NSString *bundleID = [NSBundle bundleWithURL:application].bundleIdentifier;
+    BOOL terminal = bundleID && [[QRTerminals() valueForKey:@"bundle"] containsObject:bundleID];
+    NSMutableOrderedSet *targets = [NSMutableOrderedSet orderedSet];
+    for (NSString *path in paths) {
+        NSURL *url = [NSURL fileURLWithPath:path];
+        if (terminal && !url.hasDirectoryPath) url = url.URLByDeletingLastPathComponent;
+        [targets addObject:url];
+    }
+    return targets.array;
+}
+
+static const CGFloat QRFeatureRowHeight = 38;
+static NSPasteboardType const QRFeatureDragType = @"com.puncta.macos.feature";
+
+@interface QRFeatureHandle : NSImageView <NSDraggingSource>
+@end
+
+@implementation QRFeatureHandle
+- (void)resetCursorRects {
+    [self addCursorRect:self.bounds cursor:NSCursor.openHandCursor];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    // Keep the mouse sequence on the handle, away from the checkbox.
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    NSView *list = self.superview;
+    NSRect row = NSMakeRect(0, NSMinY(self.frame), NSWidth(list.bounds), QRFeatureRowHeight);
+    NSBitmapImageRep *bitmap = [list bitmapImageRepForCachingDisplayInRect:row];
+    [list cacheDisplayInRect:row toBitmapImageRep:bitmap];
+    NSImage *preview = [[NSImage alloc] initWithSize:row.size];
+    [preview addRepresentation:bitmap];
+    NSPasteboardItem *payload = [NSPasteboardItem new];
+    [payload setString:self.identifier forType:QRFeatureDragType];
+    NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:payload];
+    [item setDraggingFrame:[self convertRect:row fromView:list] contents:preview];
+    [self beginDraggingSessionWithItems:@[item] event:event source:self];
+}
+
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context {
+    return context == NSDraggingContextWithinApplication ? NSDragOperationMove : NSDragOperationNone;
+}
+@end
+
+@interface QRFeatureList : NSView
+@property(nonatomic) CGFloat featureTop;
+@property(nonatomic) NSInteger featureCount;
+@property(nonatomic, copy) void (^moveFeature)(NSString *, NSInteger);
+@property(nonatomic, strong) NSBox *insertionLine;
+@end
+
+@implementation QRFeatureList
+- (NSInteger)insertionIndexAtY:(CGFloat)y {
+    NSInteger position = lround((self.featureTop - y) / QRFeatureRowHeight);
+    return MIN(self.featureCount, MAX(0, position));
+}
+
+- (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
+    return [self draggingUpdated:sender];
+}
+
+- (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)sender {
+    QRFeatureHandle *handle = sender.draggingSource;
+    if (![handle isKindOfClass:QRFeatureHandle.class] || handle.superview != self) return NSDragOperationNone;
+    NSRect visible = self.visibleRect;
+    CGFloat y = [self convertPoint:sender.draggingLocation fromView:nil].y;
+    if (y < NSMinY(visible) + 22 || y > NSMaxY(visible) - 22) {
+        visible.origin.y += y < NSMidY(visible) ? -12 : 12;
+        [self scrollPoint:visible.origin];
+        y = [self convertPoint:sender.draggingLocation fromView:nil].y;
+    }
+    if (y > self.featureTop + 4) {
+        self.insertionLine.hidden = YES;
+        return NSDragOperationNone;
+    }
+    if (!self.insertionLine) {
+        NSBox *line = [NSBox new];
+        line.boxType = NSBoxCustom;
+        line.titlePosition = NSNoTitle;
+        line.borderWidth = 0;
+        line.fillColor = NSColor.controlAccentColor;
+        [self addSubview:line];
+        self.insertionLine = line;
+    }
+    CGFloat boundary = self.featureTop - [self insertionIndexAtY:y] * QRFeatureRowHeight;
+    self.insertionLine.frame = NSMakeRect(8, boundary - 1, NSWidth(self.bounds) - 24, 2);
+    self.insertionLine.hidden = NO;
+    return NSDragOperationMove;
+}
+
+- (void)draggingExited:(id<NSDraggingInfo>)sender { self.insertionLine.hidden = YES; }
+- (void)draggingEnded:(id<NSDraggingInfo>)sender { self.insertionLine.hidden = YES; }
+
+- (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
+    QRFeatureHandle *handle = sender.draggingSource;
+    if (![handle isKindOfClass:QRFeatureHandle.class] || handle.superview != self) return NO;
+    self.insertionLine.hidden = YES;
+    CGFloat y = [self convertPoint:sender.draggingLocation fromView:nil].y;
+    if (y > self.featureTop + 4) return NO;
+    NSInteger slot = [self insertionIndexAtY:y];
+    NSInteger source = [self insertionIndexAtY:NSMaxY(handle.frame)];
+    // Removing the source shifts all later insertion boundaries up one row.
+    self.moveFeature(handle.identifier, slot > source ? slot - 1 : slot);
+    return YES;
+}
+@end
+
+@interface QRAppDelegate : NSObject <NSApplicationDelegate, NSWindowDelegate>
 @property(nonatomic, strong) NSStatusItem *statusItem;
 @property(nonatomic, strong) NSTimer *commandTimer;
+@property(nonatomic, strong) NSTimer *permissionTimer;
+@property(nonatomic, weak) NSTextField *finderStatus;
+@property(nonatomic, weak) NSTextField *diskStatus;
 @property(nonatomic, assign) BOOL busy;
 @property(nonatomic, strong) NSProgress *jobProgress;
 @property(nonatomic, strong) NSWindow *jobWindow;
@@ -42,6 +168,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 @property(nonatomic, copy) NSString *latestDownloadURL;
 @property(nonatomic, assign) BOOL updateAvailable;
 @property(nonatomic, assign) BOOL updateCheckFinished;
+@property(nonatomic, assign) BOOL updateCheckFailed;
 @end
 
 @implementation QRAppDelegate
@@ -108,6 +235,19 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     return nil;
 }
 
+- (NSImage *)symbolImageNamed:(NSString *)name {
+    return [self symbolImageNamed:name pointSize:14.0 weight:NSFontWeightRegular];
+}
+
+- (NSImage *)symbolImageNamed:(NSString *)name pointSize:(CGFloat)pointSize weight:(NSFontWeight)weight {
+    if (@available(macOS 11.0, *)) {
+        NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil] ?: [NSImage imageWithSystemSymbolName:@"app" accessibilityDescription:nil];
+        NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration configurationWithPointSize:pointSize weight:weight];
+        return [image imageWithSymbolConfiguration:config] ?: image;
+    }
+    return nil;
+}
+
 - (NSArray<NSDictionary *> *)featureRows {
     return QROrderedFeatures(self.settings ?: @{});
 }
@@ -136,6 +276,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     defaults[@"pinnedFeatures"] = @[];
     defaults[@"menuOrder"] = @[];
     defaults[@"preferredApplication"] = @"";
+    defaults[@"customOpenApplications"] = @[];
     defaults[@"importedTemplates"] = @[];
     defaults[@"imagePresets"] = @[@{@"name": @"准备上传", @"format": @"jpg", @"maxSide": @1920,
                                      @"targetBytes": @1000000, @"stripMetadata": @YES, @"watermark": @"", @"directory": @""}];
@@ -163,19 +304,33 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
         for (id value in stored[key]) if ([value isKindOfClass:NSString.class] && ![values containsObject:value]) [values addObject:value];
         merged[key] = values;
     }
-    for (NSString *key in @[@"importedTemplates", @"imagePresets"]) {
+    for (NSString *key in @[@"importedTemplates", @"imagePresets", @"customOpenApplications"]) {
         if (![stored[key] isKindOfClass:NSArray.class]) continue;
         NSMutableArray *values = [NSMutableArray array];
         for (id value in stored[key]) {
             if (![value isKindOfClass:NSDictionary.class] || ![value[@"name"] isKindOfClass:NSString.class]) continue;
             if ([key isEqualToString:@"importedTemplates"]) {
-                if ([value[@"path"] isKindOfClass:NSString.class] && [value[@"path"] isAbsolutePath]) [values addObject:value];
-            } else if ([@[@"jpg", @"png"] containsObject:value[@"format"]] &&
-                       [value[@"maxSide"] isKindOfClass:NSNumber.class] && [value[@"targetBytes"] isKindOfClass:NSNumber.class] &&
-                       [value[@"stripMetadata"] isKindOfClass:NSNumber.class] && [value[@"watermark"] isKindOfClass:NSString.class] &&
-                       [value[@"directory"] isKindOfClass:NSString.class] && [value[@"maxSide"] integerValue] >= 0 &&
-                       [value[@"maxSide"] integerValue] <= 30000 && [value[@"targetBytes"] longLongValue] >= 0 &&
-                       [value[@"targetBytes"] longLongValue] <= 100 * 1024 * 1024) [values addObject:value];
+                NSString *path = [value[@"path"] isKindOfClass:NSString.class] ? value[@"path"] : @"";
+                if (path.isAbsolutePath) [values addObject:value];
+                continue;
+            }
+            if ([key isEqualToString:@"imagePresets"]) {
+                BOOL validPreset = [@[@"jpg", @"png"] containsObject:value[@"format"]] &&
+                                   [value[@"maxSide"] isKindOfClass:NSNumber.class] && [value[@"targetBytes"] isKindOfClass:NSNumber.class] &&
+                                   [value[@"stripMetadata"] isKindOfClass:NSNumber.class] && [value[@"watermark"] isKindOfClass:NSString.class] &&
+                                   [value[@"directory"] isKindOfClass:NSString.class] && [value[@"maxSide"] integerValue] >= 0 &&
+                                   [value[@"maxSide"] integerValue] <= 30000 && [value[@"targetBytes"] longLongValue] >= 0 &&
+                                   [value[@"targetBytes"] longLongValue] <= 100 * 1024 * 1024;
+                if (validPreset) [values addObject:value];
+                continue;
+            }
+            NSString *identifier = [value[@"id"] isKindOfClass:NSString.class] ? value[@"id"] : @"";
+            NSString *path = [value[@"path"] isKindOfClass:NSString.class] ? value[@"path"] : @"";
+            NSString *name = [value[@"name"] isKindOfClass:NSString.class] ? value[@"name"] : @"";
+            NSString *bundleIdentifier = [value[@"bundleIdentifier"] isKindOfClass:NSString.class] ? value[@"bundleIdentifier"] : @"";
+            if (identifier.length > 0 && path.isAbsolutePath && [path.pathExtension.lowercaseString isEqualToString:@"app"] && name.length > 0) {
+                [values addObject:@{@"id": identifier, @"path": path, @"name": name, @"bundleIdentifier": bundleIdentifier}];
+            }
         }
         merged[key] = values;
     }
@@ -192,7 +347,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (NSURL *)settingsURL {
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Containers/com.liaowenbin.QuickRightMenu.Extension/Data/Library/Application Support/QuickRightMenu/settings.plist"];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Containers/com.puncta.macos.extension/Data/Library/Application Support/Puncta/settings.plist"];
     return [NSURL fileURLWithPath:path];
 }
 
@@ -204,7 +359,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
         self.settingsWindow = [self buildSettingsWindow];
     }
     [NSApp activateIgnoringOtherApps:YES];
-    [self.settingsWindow makeKeyAndOrderFront:nil];
+    [self presentSettingsWindow];
 }
 
 - (void)handleFirstLaunchGuideIfNeeded {
@@ -217,81 +372,163 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (NSWindow *)buildSettingsWindow {
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 900, 620)
-                                                  styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable)
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 860, 600)
+                                                  styleMask:(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskFullSizeContentView)
                                                     backing:NSBackingStoreBuffered
                                                       defer:NO];
     window.title = [NSString stringWithFormat:@"%@ 设置", QRProductName];
+    window.titlebarAppearsTransparent = YES;
+    window.titleVisibility = NSWindowTitleHidden;
+    window.backgroundColor = NSColor.windowBackgroundColor;
     window.releasedWhenClosed = NO;
     [window center];
+    window.delegate = self;
+    [self populateSettingsWindow:window];
+    return window;
+}
 
+- (void)populateSettingsWindow:(NSWindow *)window {
     NSView *root = [[NSView alloc] initWithFrame:window.contentView.bounds];
     root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     window.contentView = root;
 
-    NSView *sidebar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 236, 620)];
+    CGFloat height = NSHeight(root.bounds);
+    NSVisualEffectView *sidebar = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 204, height)];
     sidebar.autoresizingMask = NSViewHeightSizable;
-    sidebar.wantsLayer = YES;
-    sidebar.layer.backgroundColor = [NSColor colorWithCalibratedRed:0.075 green:0.091 blue:0.14 alpha:1.0].CGColor;
+    sidebar.material = NSVisualEffectMaterialSidebar;
+    sidebar.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+    sidebar.state = NSVisualEffectStateFollowsWindowActiveState;
     [root addSubview:sidebar];
+
+    NSBox *contentDivider = [[NSBox alloc] initWithFrame:NSMakeRect(204, 0, 1, height)];
+    contentDivider.boxType = NSBoxSeparator;
+    contentDivider.autoresizingMask = NSViewHeightSizable;
+    [root addSubview:contentDivider];
 
     NSImage *appIcon = [self appIconImage];
     if (appIcon) {
-        NSImageView *iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(28, 512, 64, 64)];
+        NSImageView *iconView = [[NSImageView alloc] initWithFrame:NSMakeRect(16, 524, 28, 28)];
         iconView.image = appIcon;
         iconView.imageScaling = NSImageScaleProportionallyUpOrDown;
         [sidebar addSubview:iconView];
     }
 
-    NSTextField *brand = [self labelWithText:QRProductName size:21 bold:YES color:NSColor.whiteColor];
-    brand.frame = NSMakeRect(28, 474, 190, 30);
+    NSTextField *brand = [self labelWithText:QRProductName size:14.5 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    brand.frame = NSMakeRect(52, 536, 136, 19);
     [sidebar addSubview:brand];
 
-    NSTextField *version = [self labelWithText:[NSString stringWithFormat:@"版本 %@", QRProductVersion] size:13 bold:NO color:[NSColor colorWithWhite:0.74 alpha:1]];
-    version.frame = NSMakeRect(28, 448, 170, 22);
-    [sidebar addSubview:version];
+    NSTextField *versionLabel = [self labelWithText:[NSString stringWithFormat:@"v%@", QRProductVersion] size:11 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    versionLabel.font = [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular];
+    versionLabel.frame = NSMakeRect(52, 521, 136, 15);
+    [sidebar addSubview:versionLabel];
 
-    NSArray<NSDictionary<NSString *, NSString *> *> *navItems = @[
-        @{@"page": @"permissions", @"title": @"权限指引", @"detail": @"首次安装必看"},
-        @{@"page": @"menu", @"title": @"右键菜单", @"detail": @"菜单开关"},
-        @{@"page": @"templates", @"title": @"文件模板", @"detail": @"新建内容默认值"},
-        @{@"page": @"favorites", @"title": @"常用目录", @"detail": @"复制 / 移动快捷目录"},
-        @{@"page": @"terminal", @"title": @"打开方式", @"detail": @"终端与常用应用"},
-        @{@"page": @"presets", @"title": @"处理组合", @"detail": @"图片处理与输出目录"},
-        @{@"page": @"login", @"title": @"开机启动", @"detail": [self isLoginItemEnabled] ? @"已开启" : @"未开启"},
-        @{@"page": @"update", @"title": @"软件更新", @"detail": self.updateAvailable ? @"发现新版本" : @"GitHub Release"}
-    ];
-    for (NSInteger i = 0; i < navItems.count; i++) {
-        NSView *navRow = [[NSView alloc] initWithFrame:NSMakeRect(18, 404 - i * 44, 200, 40)];
-        navRow.wantsLayer = YES;
-        if ([navItems[i][@"page"] isEqualToString:self.settingsPage]) {
-            navRow.layer.backgroundColor = [NSColor colorWithCalibratedRed:0.17 green:0.21 blue:0.31 alpha:1.0].CGColor;
-            navRow.layer.cornerRadius = 8;
+    NSBox *brandDivider = [[NSBox alloc] initWithFrame:NSMakeRect(16, 511, 172, 1)];
+    brandDivider.boxType = NSBoxSeparator;
+    [sidebar addSubview:brandDivider];
+
+    NSArray<NSDictionary<NSString *, id> *> *navSections = @[
+        @{
+            @"title": @"开始",
+            @"items": @[
+                @{@"page": @"permissions", @"title": @"权限指引", @"symbol": @"lock.shield"}
+            ]
+        },
+        @{
+            @"title": @"功能",
+            @"items": @[
+                @{@"page": @"menu", @"title": @"右键菜单", @"symbol": @"contextualmenu.and.cursorarrow"},
+                @{@"page": @"templates", @"title": @"文件模板", @"symbol": @"doc.text"},
+                @{@"page": @"favorites", @"title": @"常用目录", @"symbol": @"folder"},
+                @{@"page": @"terminal", @"title": @"打开方式", @"symbol": @"arrow.up.forward.app"},
+                @{@"page": @"presets", @"title": @"图片批处理", @"symbol": @"slider.horizontal.3"}
+            ]
+        },
+        @{
+            @"title": @"系统",
+            @"items": @[
+                @{@"page": @"login", @"title": @"开机启动", @"symbol": @"power"},
+                @{@"page": @"update", @"title": @"软件更新", @"symbol": @"arrow.down.circle"}
+            ]
         }
+    ];
 
-        NSTextField *navTitle = [self labelWithText:navItems[i][@"title"] size:13 bold:YES color:NSColor.whiteColor];
-        navTitle.frame = NSMakeRect(12, 18, 170, 18);
-        [navRow addSubview:navTitle];
+    NSColor *selectedRowFill = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        if ([match isEqualToString:NSAppearanceNameDarkAqua]) {
+            return [NSColor.controlAccentColor colorWithAlphaComponent:0.22];
+        }
+        return [NSColor.controlAccentColor colorWithAlphaComponent:0.14];
+    }];
 
-        NSTextField *navDetail = [self labelWithText:navItems[i][@"detail"] size:10 bold:NO color:[NSColor colorWithWhite:0.70 alpha:1]];
-        navDetail.frame = NSMakeRect(12, 5, 170, 14);
-        [navRow addSubview:navDetail];
+    CGFloat cursorY = 496;
+    for (NSUInteger sectionIndex = 0; sectionIndex < navSections.count; sectionIndex++) {
+        NSDictionary *section = navSections[sectionIndex];
+        NSTextField *sectionHeader = [self labelWithText:section[@"title"] size:11 weight:NSFontWeightSemibold color:NSColor.tertiaryLabelColor];
+        sectionHeader.frame = NSMakeRect(18, cursorY - 14, 168, 14);
+        [sidebar addSubview:sectionHeader];
+        cursorY -= 19;
 
-        NSButton *navButton = [[NSButton alloc] initWithFrame:navRow.bounds];
-        navButton.title = @"";
-        navButton.bordered = NO;
-        navButton.transparent = YES;
-        navButton.target = self;
-        navButton.action = @selector(settingNavigationClicked:);
-        navButton.identifier = navItems[i][@"page"];
-        [navButton setAccessibilityLabel:navItems[i][@"title"]];
-        [navRow addSubview:navButton];
-        [sidebar addSubview:navRow];
+        NSArray<NSDictionary<NSString *, NSString *> *> *items = section[@"items"];
+        for (NSUInteger itemIndex = 0; itemIndex < items.count; itemIndex++) {
+            NSDictionary<NSString *, NSString *> *item = items[itemIndex];
+            NSString *page = item[@"page"];
+            BOOL isSelected = [page isEqualToString:self.settingsPage];
+
+            CGFloat rowY = cursorY - 30;
+            NSBox *navRow = [[NSBox alloc] initWithFrame:NSMakeRect(10, rowY, 184, 30)];
+            navRow.boxType = NSBoxCustom;
+            navRow.titlePosition = NSNoTitle;
+            navRow.contentViewMargins = NSZeroSize;
+            navRow.cornerRadius = 7;
+            navRow.borderWidth = 0;
+            navRow.fillColor = isSelected ? selectedRowFill : NSColor.clearColor;
+
+            NSView *rowContent = navRow.contentView;
+            NSImageView *navIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(10, 7, 16, 16)];
+            navIcon.image = [self symbolImageNamed:item[@"symbol"] pointSize:13.5 weight:(isSelected ? NSFontWeightSemibold : NSFontWeightRegular)];
+            navIcon.contentTintColor = isSelected ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
+            navIcon.imageScaling = NSImageScaleProportionallyUpOrDown;
+            [rowContent addSubview:navIcon];
+
+            NSTextField *navTitle = [self labelWithText:item[@"title"]
+                                                   size:13
+                                                 weight:(isSelected ? NSFontWeightSemibold : NSFontWeightRegular)
+                                                  color:(isSelected ? NSColor.labelColor : [NSColor.labelColor colorWithAlphaComponent:0.86])];
+            navTitle.frame = NSMakeRect(34, 6, 130, 18);
+            [rowContent addSubview:navTitle];
+
+            if ([page isEqualToString:@"update"] && self.updateAvailable) {
+                NSBox *dot = [[NSBox alloc] initWithFrame:NSMakeRect(168, 12, 6, 6)];
+                dot.boxType = NSBoxCustom;
+                dot.titlePosition = NSNoTitle;
+                dot.contentViewMargins = NSZeroSize;
+                dot.cornerRadius = 3;
+                dot.borderWidth = 0;
+                dot.fillColor = NSColor.controlAccentColor;
+                [rowContent addSubview:dot];
+            }
+
+            NSButton *navButton = [[NSButton alloc] initWithFrame:rowContent.bounds];
+            navButton.title = @"";
+            navButton.bordered = NO;
+            navButton.transparent = YES;
+            navButton.target = self;
+            navButton.action = @selector(settingNavigationClicked:);
+            navButton.identifier = page;
+            [navButton setAccessibilityLabel:item[@"title"]];
+            [rowContent addSubview:navButton];
+            [sidebar addSubview:navRow];
+
+            cursorY = rowY - 3;
+        }
+        cursorY -= 12;
     }
 
-    [self addSettingsContentToView:root];
+    NSTextField *sidebarFooter = [self labelWithText:@"访达右键菜单扩展" size:11 weight:NSFontWeightRegular color:NSColor.tertiaryLabelColor];
+    sidebarFooter.frame = NSMakeRect(18, 18, 168, 14);
+    [sidebar addSubview:sidebarFooter];
 
-    return window;
+    [self addSettingsContentToView:root];
 }
 
 - (void)settingNavigationClicked:(NSButton *)sender {
@@ -303,9 +540,9 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     if (!self.settingsWindow) {
         return;
     }
-    [self.settingsWindow close];
-    self.settingsWindow = [self buildSettingsWindow];
-    [self.settingsWindow makeKeyAndOrderFront:nil];
+    [self stopPermissionUpdates];
+    [self populateSettingsWindow:self.settingsWindow];
+    if (self.settingsWindow.isVisible) [self startPermissionUpdates];
 }
 
 - (void)addSettingsContentToView:(NSView *)root {
@@ -329,258 +566,808 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (void)addPageTitle:(NSString *)title hint:(NSString *)hint toView:(NSView *)root {
-    NSTextField *titleLabel = [self labelWithText:title size:24 bold:YES color:NSColor.labelColor];
-    titleLabel.frame = NSMakeRect(276, 552, 300, 34);
+    NSTextField *titleLabel = [self labelWithText:title size:20 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    titleLabel.frame = NSMakeRect(232, 542, 600, 26);
     [root addSubview:titleLabel];
 
-    NSTextField *hintLabel = [self labelWithText:hint size:14 bold:NO color:NSColor.secondaryLabelColor];
-    hintLabel.frame = NSMakeRect(276, 524, 580, 24);
+    NSTextField *hintLabel = [self labelWithText:hint size:12.5 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    hintLabel.frame = NSMakeRect(232, 518, 600, 18);
+    hintLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [root addSubview:hintLabel];
 }
 
-- (void)addPermissionGuidePageToView:(NSView *)root {
-    [self addPageTitle:@"权限指引" hint:@"首次安装后按顺序完成下面几步，Finder 右键菜单才能稳定显示并执行文件操作。" toView:root];
-
-    NSArray<NSDictionary<NSString *, NSString *> *> *steps = @[
-        @{@"title": @"1. 打开一次 QuickRightMenu", @"detail": @"如果 macOS 提示来自未认证开发者，在“隐私与安全性”底部点“仍要打开”。"},
-        @{@"title": @"2. 启用 Finder 扩展", @"detail": @"进入系统设置里的 Finder 扩展，打开 QuickRightMenu Extension。"},
-        @{@"title": @"3. 添加完全磁盘访问权限", @"detail": @"进入完全磁盘访问，添加并打开 QuickRightMenu，避免复制、移动、创建文件时被系统拦截。"},
-        @{@"title": @"4. 重启 Finder", @"detail": @"完成权限设置后重启 Finder，再在 Finder 空白处或文件上右键测试。"}
-    ];
-
-    for (NSInteger i = 0; i < steps.count; i++) {
-        CGFloat y = 466 - i * 76;
-        NSTextField *title = [self labelWithText:steps[i][@"title"] size:15 bold:YES color:NSColor.labelColor];
-        title.frame = NSMakeRect(276, y, 360, 24);
-        [root addSubview:title];
-
-        NSTextField *detail = [self labelWithText:steps[i][@"detail"] size:13 bold:NO color:NSColor.secondaryLabelColor];
-        detail.frame = NSMakeRect(276, y - 24, i == 0 ? 560 : 360, 22);
-        [root addSubview:detail];
-
-        if (i == 1) {
-            NSButton *extensions = [NSButton buttonWithTitle:@"打开 Finder 扩展设置" target:self action:@selector(openFinderExtensionSettings:)];
-            extensions.frame = NSMakeRect(660, y - 6, 176, 32);
-            [root addSubview:extensions];
-        } else if (i == 2) {
-            NSButton *disk = [NSButton buttonWithTitle:@"打开完全磁盘访问" target:self action:@selector(openFullDiskAccessSettings:)];
-            disk.frame = NSMakeRect(672, y - 6, 164, 32);
-            [root addSubview:disk];
-        } else if (i == 3) {
-            NSButton *restart = [NSButton buttonWithTitle:@"重启 Finder" target:self action:@selector(restartFinder:)];
-            restart.frame = NSMakeRect(716, y - 6, 120, 32);
-            [root addSubview:restart];
+- (NSBox *)settingsCardWithFrame:(NSRect)frame {
+    NSBox *card = [[NSBox alloc] initWithFrame:frame];
+    card.boxType = NSBoxCustom;
+    card.titlePosition = NSNoTitle;
+    card.contentViewMargins = NSZeroSize;
+    card.cornerRadius = 10;
+    // NSBox insets its content by the border width. Keep text pixel-aligned on 1x displays.
+    card.borderWidth = 1;
+    card.fillColor = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        if ([match isEqualToString:NSAppearanceNameDarkAqua]) {
+            return [NSColor.labelColor colorWithAlphaComponent:0.05];
         }
+        return [NSColor.controlBackgroundColor colorWithAlphaComponent:0.95];
+    }];
+    card.borderColor = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        if ([match isEqualToString:NSAppearanceNameDarkAqua]) {
+            return [NSColor.labelColor colorWithAlphaComponent:0.11];
+        }
+        return [NSColor.labelColor colorWithAlphaComponent:0.085];
+    }];
+    return card;
+}
+
+- (void)addCardSeparatorAtY:(CGFloat)y inset:(CGFloat)inset toCard:(NSBox *)card {
+    NSBox *separator = [[NSBox alloc] initWithFrame:NSMakeRect(inset, y, NSWidth(card.bounds) - inset * 2.0, 1)];
+    separator.boxType = NSBoxSeparator;
+    [card.contentView addSubview:separator];
+}
+
+- (NSTextField *)settingsSectionLabelWithText:(NSString *)text frame:(NSRect)frame {
+    NSTextField *label = [self labelWithText:text size:12 weight:NSFontWeightSemibold color:NSColor.secondaryLabelColor];
+    label.frame = frame;
+    return label;
+}
+
+- (NSBox *)settingsIconBadgeWithSymbol:(NSString *)symbol
+                             tintColor:(NSColor *)tintColor
+                       backgroundColor:(NSColor *)backgroundColor
+                                 frame:(NSRect)frame
+                       symbolPointSize:(CGFloat)pointSize {
+    NSBox *badge = [[NSBox alloc] initWithFrame:frame];
+    badge.boxType = NSBoxCustom;
+    badge.titlePosition = NSNoTitle;
+    badge.contentViewMargins = NSZeroSize;
+    badge.cornerRadius = 8;
+    badge.borderWidth = 0;
+    badge.fillColor = backgroundColor;
+
+    CGFloat iconSize = ceil(pointSize + 4.0);
+    NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(floor((NSWidth(frame) - iconSize) / 2.0),
+                                                                      floor((NSHeight(frame) - iconSize) / 2.0),
+                                                                      iconSize,
+                                                                      iconSize)];
+    icon.image = [self symbolImageNamed:symbol pointSize:pointSize weight:NSFontWeightMedium];
+    icon.contentTintColor = tintColor;
+    icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+    [badge.contentView addSubview:icon];
+    return badge;
+}
+
+- (NSBox *)settingsStatusPillWithText:(NSString *)text
+                            textColor:(NSColor *)textColor
+                            fillColor:(NSColor *)fillColor
+                             topRight:(NSPoint)topRight {
+    NSTextField *label = [self labelWithText:text size:11 weight:NSFontWeightSemibold color:textColor];
+    [label sizeToFit];
+    CGFloat pillWidth = ceil(NSWidth(label.frame)) + 16.0;
+    CGFloat pillHeight = 20.0;
+    NSRect pillFrame = NSMakeRect(round(topRight.x - pillWidth), round(topRight.y - pillHeight), pillWidth, pillHeight);
+    NSBox *pill = [[NSBox alloc] initWithFrame:pillFrame];
+    pill.boxType = NSBoxCustom;
+    pill.titlePosition = NSNoTitle;
+    pill.contentViewMargins = NSZeroSize;
+    pill.cornerRadius = 10;
+    pill.borderWidth = 0;
+    pill.fillColor = fillColor;
+    label.frame = NSMakeRect(8, 2, pillWidth - 16.0, 15);
+    [pill.contentView addSubview:label];
+    return pill;
+}
+
+- (NSImage *)menuBarSafeAppIconAtURL:(NSURL *)url size:(CGFloat)size {
+    if (!url) return nil;
+    NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:url.path];
+    if (!icon) return nil;
+    NSImage *copy = [icon copy];
+    copy.size = NSMakeSize(size, size);
+    return copy;
+}
+
+- (BOOL)isValidApplicationURL:(NSURL *)url {
+    if (!url.isFileURL || ![url.pathExtension.lowercaseString isEqualToString:@"app"]) {
+        return NO;
+    }
+    BOOL isDirectory = NO;
+    return [[NSFileManager defaultManager] fileExistsAtPath:url.path isDirectory:&isDirectory] && isDirectory && [NSBundle bundleWithURL:url] != nil;
+}
+
+- (NSString *)applicationDisplayNameAtURL:(NSURL *)url {
+    NSBundle *bundle = [NSBundle bundleWithURL:url];
+    NSString *name = [bundle objectForInfoDictionaryKey:@"CFBundleDisplayName"];
+    if (![name isKindOfClass:NSString.class] || name.length == 0) {
+        name = [bundle objectForInfoDictionaryKey:@"CFBundleName"];
+    }
+    return [name isKindOfClass:NSString.class] && name.length > 0 ? name : url.lastPathComponent.stringByDeletingPathExtension;
+}
+
+- (void)addPermissionGuidePageToView:(NSView *)root {
+    [self addPageTitle:@"权限指引" hint:@"在系统设置中开启权限后，此页会自动更新。" toView:root];
+
+    NSArray *steps = @[
+        @[@"Finder 扩展", @"开启 Puncta Extension，在访达显示右键菜单。", @"扩展设置…", @"puzzlepiece.extension"],
+        @[@"完全磁盘访问权限", @"添加并开启 Puncta，如需提示请重新打开应用。", @"磁盘访问…", @"externaldrive"],
+        @[@"重启访达", @"如果右键菜单未立即出现，可重启访达刷新。", @"重启 Finder", @"arrow.clockwise"]
+    ];
+    SEL actions[] = {@selector(openFinderExtensionSettings:), @selector(openFullDiskAccessSettings:), @selector(restartFinder:)};
+
+    NSBox *card = [self settingsCardWithFrame:NSMakeRect(232, 294, 600, 204)];
+    [root addSubview:card];
+    NSView *content = card.contentView;
+
+    for (NSUInteger i = 0; i < steps.count; i++) {
+        NSArray *step = steps[i];
+        CGFloat rowY = 136 - i * 68;
+        if (i > 0) {
+            [self addCardSeparatorAtY:(rowY + 68) inset:16 toCard:card];
+        }
+
+        NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(16, rowY + 25, 18, 18)];
+        icon.image = [self symbolImageNamed:step[3]];
+        icon.contentTintColor = NSColor.secondaryLabelColor;
+        icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+        [content addSubview:icon];
+
+        NSTextField *title = [self labelWithText:step[0] size:13 weight:NSFontWeightSemibold color:NSColor.labelColor];
+        title.frame = NSMakeRect(44, rowY + 35, 180, 18);
+        [title sizeToFit];
+        [content addSubview:title];
+
+        if (i < 2) {
+            NSTextField *status = [self labelWithText:@"检测中…" size:12 weight:NSFontWeightMedium color:NSColor.secondaryLabelColor];
+            status.frame = NSMakeRect(ceil(NSMaxX(title.frame)) + 10, rowY + 36, 120, 16);
+            [content addSubview:status];
+            if (i == 0) self.finderStatus = status;
+            else self.diskStatus = status;
+        }
+
+        NSTextField *detail = [self labelWithText:step[1] size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+        detail.frame = NSMakeRect(44, rowY + 14, 416, 17);
+        detail.lineBreakMode = NSLineBreakByTruncatingTail;
+        [content addSubview:detail];
+
+        NSButton *button = [NSButton buttonWithTitle:step[2] target:self action:actions[i]];
+        button.frame = NSMakeRect(474, rowY + 20, 110, 28);
+        [content addSubview:button];
     }
 
     NSButton *done = [NSButton buttonWithTitle:@"已完成，不再自动显示" target:self action:@selector(markPermissionGuideSeen:)];
-    done.frame = NSMakeRect(276, 76, 170, 34);
+    done.frame = NSMakeRect(232, 248, 176, 30);
     [root addSubview:done];
 }
 
 - (void)addUpdatePageToView:(NSView *)root {
-    [self addPageTitle:@"软件更新" hint:@"启动后会自动检查 GitHub Release。发现新版本时会在这里提示下载。" toView:root];
+    BOOL updateConfigured = QRLatestReleaseAPI.length > 0 && QRReleasesURL.length > 0;
+    [self addPageTitle:@"软件更新" hint:[NSString stringWithFormat:@"当前版本 %@ · 检查并下载最新安装包", QRProductVersion] toView:root];
 
-    NSString *statusText = @"正在检查更新...";
-    if (self.updateAvailable) {
-        statusText = [NSString stringWithFormat:@"发现新版本：%@（当前 %@）", self.latestVersion ?: @"未知版本", QRProductVersion];
-    } else if (self.updateCheckFinished) {
-        statusText = [NSString stringWithFormat:@"当前已是最新版本：%@", QRProductVersion];
+    NSString *statusText = updateConfigured ? @"正在检查更新…" : @"尚未配置更新地址";
+    NSString *pillText = @"待配置";
+    NSColor *pillTextColor = NSColor.secondaryLabelColor;
+    NSColor *pillFillColor = [NSColor.labelColor colorWithAlphaComponent:0.07];
+    if (updateConfigured && self.updateAvailable) {
+        statusText = [NSString stringWithFormat:@"发现新版本 %@", self.latestVersion ?: @"未知版本"];
+        pillText = @"有可用更新";
+        pillTextColor = NSColor.controlAccentColor;
+        pillFillColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.14];
+    } else if (updateConfigured && self.updateCheckFailed) {
+        statusText = @"暂时无法检查更新";
+        pillText = @"检查失败";
+    } else if (updateConfigured && self.updateCheckFinished) {
+        statusText = @"当前已是最新版本";
+        pillText = @"已是最新";
+        pillTextColor = NSColor.systemGreenColor;
+        pillFillColor = [NSColor.systemGreenColor colorWithAlphaComponent:0.14];
+    } else if (updateConfigured) {
+        pillText = @"检查中";
     }
+    NSString *detailText = updateConfigured
+        ? (self.updateAvailable ? @"下载 DMG 后，将其中的 Puncta 拖入「应用程序」以替换旧版本。" : @"启动时会自动检查 GitHub Release，也可以随时手动查看。")
+        : @"在源码中配置 GitHub Release 地址后将自动启用更新检查。";
 
-    NSTextField *status = [self labelWithText:statusText size:18 bold:YES color:NSColor.labelColor];
-    status.frame = NSMakeRect(276, 454, 500, 30);
-    [root addSubview:status];
+    [root addSubview:[self settingsSectionLabelWithText:@"版本状态" frame:NSMakeRect(234, 482, 300, 16)]];
 
-    NSString *detailText = self.updateAvailable ? @"点击下载会打开 GitHub Release 页面。下载 zip 后替换应用程序里的 QuickRightMenu.app 即可。" : @"也可以手动打开 Release 页面查看历史版本。";
-    NSTextField *detail = [self labelWithText:detailText size:14 bold:NO color:NSColor.secondaryLabelColor];
-    detail.frame = NSMakeRect(276, 418, 560, 24);
-    [root addSubview:detail];
+    NSBox *card = [self settingsCardWithFrame:NSMakeRect(232, 394, 600, 80)];
+    [root addSubview:card];
+    NSView *content = card.contentView;
+
+    NSColor *badgeTint = self.updateAvailable ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
+    NSColor *badgeFill = self.updateAvailable ? [NSColor.controlAccentColor colorWithAlphaComponent:0.14] : [NSColor.labelColor colorWithAlphaComponent:0.06];
+    [content addSubview:[self settingsIconBadgeWithSymbol:@"arrow.down.circle"
+                                                tintColor:badgeTint
+                                          backgroundColor:badgeFill
+                                                    frame:NSMakeRect(16, 21, 36, 36)
+                                          symbolPointSize:16]];
+
+    NSTextField *status = [self labelWithText:statusText size:14 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    status.frame = NSMakeRect(64, 43, 400, 18);
+    [content addSubview:status];
+
+    [content addSubview:[self settingsStatusPillWithText:pillText
+                                               textColor:pillTextColor
+                                               fillColor:pillFillColor
+                                                topRight:NSMakePoint(582, 61)]];
+
+    NSTextField *detail = [self labelWithText:detailText size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    detail.frame = NSMakeRect(64, 19, 518, 17);
+    detail.lineBreakMode = NSLineBreakByTruncatingTail;
+    [content addSubview:detail];
 
     NSButton *check = [NSButton buttonWithTitle:@"立即检查" target:self action:@selector(checkForUpdatesManually:)];
-    check.frame = NSMakeRect(276, 362, 100, 34);
+    check.frame = NSMakeRect(232, 350, 96, 28);
+    check.enabled = updateConfigured;
     [root addSubview:check];
 
-    NSButton *download = [NSButton buttonWithTitle:(self.updateAvailable ? @"下载新版本" : @"打开 Release") target:self action:@selector(openReleasePage:)];
-    download.frame = NSMakeRect(388, 362, 120, 34);
+    NSButton *download = [NSButton buttonWithTitle:(updateConfigured ? (self.updateAvailable ? @"下载新版本" : @"打开 Release") : @"等待配置") target:self action:@selector(openReleasePage:)];
+    download.frame = NSMakeRect(338, 350, 114, 28);
+    download.enabled = updateConfigured;
     [root addSubview:download];
 }
 
 - (void)addMenuPageToView:(NSView *)root {
-    [self addPageTitle:@"右键菜单" hint:@"勾选显示功能；置顶项直接出现在菜单顶部。上下按钮调整顺序。" toView:root];
+    [self addPageTitle:@"右键菜单" hint:@"拖动功能左侧的手柄或点击上下箭头调整顺序，勾选决定是否显示。" toView:root];
+
     NSButton *context = [NSButton checkboxWithTitle:@"只显示适用于所选文件类型的工具" target:self action:@selector(settingsCheckboxChanged:)];
     context.identifier = @"contextualMenus";
     context.state = [self.settings[@"contextualMenus"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-    context.frame = NSMakeRect(276, 481, 520, 28);
+    context.frame = NSMakeRect(232, 473, 380, 22);
     [root addSubview:context];
-    self.menuScrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(266, 88, 594, 378)];
+
+    NSButton *add = [NSButton buttonWithTitle:@"添加应用…" target:self action:@selector(addCustomOpenApplication:)];
+    add.image = [self symbolImageNamed:@"plus" pointSize:12.0 weight:NSFontWeightMedium];
+    add.imagePosition = NSImageLeading;
+    add.frame = NSMakeRect(718, 470, 114, 28);
+    [root addSubview:add];
+
+    NSBox *listCard = [self settingsCardWithFrame:NSMakeRect(232, 72, 600, 386)];
+    [root addSubview:listCard];
+
+    self.menuScrollView = [[NSScrollView alloc] initWithFrame:listCard.contentView.bounds];
     self.menuScrollView.hasVerticalScroller = YES;
-    self.menuScrollView.borderType = NSBezelBorder;
-    [root addSubview:self.menuScrollView];
+    self.menuScrollView.autohidesScrollers = YES;
+    self.menuScrollView.borderType = NSNoBorder;
+    self.menuScrollView.drawsBackground = NO;
+    [listCard.contentView addSubview:self.menuScrollView];
+
     NSArray *rows = [self featureRows];
-    CGFloat height = MAX(378, rows.count * 44 + 20);
-    NSView *list = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 570, height)];
+    NSArray *applications = self.settings[@"customOpenApplications"];
+    BOOL hasCustomApps = applications.count > 0;
+    CGFloat contentHeight = (hasCustomApps ? 28 + applications.count * 46 + 30 : 0) + rows.count * QRFeatureRowHeight + 8;
+    CGFloat height = MAX(384, contentHeight);
+    QRFeatureList *list = [[QRFeatureList alloc] initWithFrame:NSMakeRect(0, 0, 598, height)];
     self.menuScrollView.documentView = list;
+
+    CGFloat cursorY = height - 4;
+    if (hasCustomApps) {
+        NSTextField *appSection = [self labelWithText:@"已添加的一级菜单应用" size:11.5 weight:NSFontWeightSemibold color:NSColor.secondaryLabelColor];
+        appSection.frame = NSMakeRect(16, cursorY - 20, 240, 14);
+        [list addSubview:appSection];
+        cursorY -= 28;
+
+        for (NSUInteger index = 0; index < applications.count; index++) {
+            NSDictionary *application = applications[index];
+            NSString *path = application[@"path"];
+            CGFloat rowY = cursorY - 46;
+
+            NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(16, rowY + 11, 24, 24)];
+            icon.image = [NSWorkspace.sharedWorkspace iconForFile:path];
+            icon.imageScaling = NSImageScaleProportionallyUpOrDown;
+            [list addSubview:icon];
+
+            NSString *title = [NSString stringWithFormat:@"用 %@ 打开", application[@"name"]];
+            NSTextField *name = [self labelWithText:title size:13 weight:NSFontWeightMedium color:NSColor.labelColor];
+            name.frame = NSMakeRect(50, rowY + 23, 456, 17);
+            name.lineBreakMode = NSLineBreakByTruncatingTail;
+            [list addSubview:name];
+
+            BOOL valid = [self isValidApplicationURL:[NSURL fileURLWithPath:path]];
+            NSString *detail = valid ? path : [@"应用不可用 · " stringByAppendingString:path];
+            NSTextField *label = [self labelWithText:detail size:11 weight:NSFontWeightRegular color:(valid ? NSColor.secondaryLabelColor : NSColor.systemOrangeColor)];
+            label.frame = NSMakeRect(50, rowY + 6, 456, 15);
+            label.lineBreakMode = NSLineBreakByTruncatingMiddle;
+            [list addSubview:label];
+
+            NSButton *remove = [NSButton buttonWithTitle:@"移除" target:self action:@selector(removeCustomOpenApplication:)];
+            remove.identifier = application[@"id"];
+            remove.controlSize = NSControlSizeSmall;
+            remove.frame = NSMakeRect(516, rowY + 12, 60, 22);
+            [list addSubview:remove];
+
+            if (index + 1 < applications.count) {
+                NSBox *divider = [[NSBox alloc] initWithFrame:NSMakeRect(16, rowY, 566, 1)];
+                divider.boxType = NSBoxSeparator;
+                [list addSubview:divider];
+            }
+            cursorY = rowY;
+        }
+
+        NSBox *sectionDivider = [[NSBox alloc] initWithFrame:NSMakeRect(0, cursorY, 598, 1)];
+        sectionDivider.boxType = NSBoxSeparator;
+        [list addSubview:sectionDivider];
+
+        NSTextField *featureSection = [self labelWithText:@"内置功能" size:11.5 weight:NSFontWeightSemibold color:NSColor.secondaryLabelColor];
+        featureSection.frame = NSMakeRect(16, cursorY - 22, 200, 14);
+        [list addSubview:featureSection];
+        cursorY -= 30;
+    }
+
+    list.featureTop = cursorY;
+    list.featureCount = rows.count;
+    [list registerForDraggedTypes:@[QRFeatureDragType]];
+    __weak typeof(self) weakSelf = self;
+    list.moveFeature = ^(NSString *key, NSInteger index) {
+        [weakSelf moveFeatureKey:key toIndex:index];
+    };
+    NSImage *grip = [self symbolImageNamed:@"line.3.horizontal" pointSize:12 weight:NSFontWeightMedium];
+    NSImage *upIcon = [self symbolImageNamed:@"chevron.up" pointSize:10.5 weight:NSFontWeightMedium];
+    NSImage *downIcon = [self symbolImageNamed:@"chevron.down" pointSize:10.5 weight:NSFontWeightMedium];
+
+    NSUInteger enabledCount = 0;
     for (NSUInteger i = 0; i < rows.count; i++) {
         NSDictionary *row = rows[i];
-        CGFloat y = height - 46 - i * 44;
+        BOOL rowEnabled = [self.settings[row[@"key"]] boolValue];
+        if (rowEnabled) enabledCount++;
+        CGFloat rowY = cursorY - QRFeatureRowHeight;
+        QRFeatureHandle *handle = [[QRFeatureHandle alloc] initWithFrame:NSMakeRect(4, rowY, 28, QRFeatureRowHeight)];
+        handle.identifier = row[@"key"];
+        handle.image = grip;
+        handle.contentTintColor = NSColor.tertiaryLabelColor;
+        handle.toolTip = @"拖动排序";
+        [list addSubview:handle];
+
+        NSImageView *icon = [[NSImageView alloc] initWithFrame:NSMakeRect(36, rowY + 11, 16, 16)];
+        icon.image = QRFeatureIcon(row);
+        [list addSubview:icon];
+
         NSButton *check = [NSButton checkboxWithTitle:row[@"title"] target:self action:@selector(settingsCheckboxChanged:)];
         check.identifier = row[@"key"];
-        check.state = [self.settings[row[@"key"]] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
-        check.frame = NSMakeRect(14, y + 8, 320, 26);
+        check.state = rowEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+        check.frame = NSMakeRect(60, rowY + 8, 266, 22);
         [list addSubview:check];
-        NSTextField *category = [self labelWithText:row[@"category"] size:10 bold:NO color:NSColor.secondaryLabelColor];
-        category.frame = NSMakeRect(34, y - 3, 270, 14);
+
+        NSTextField *category = [self labelWithText:row[@"category"] size:11.5 weight:NSFontWeightRegular color:NSColor.tertiaryLabelColor];
+        category.alignment = NSTextAlignmentRight;
+        category.frame = NSMakeRect(330, rowY + 11, 90, 16);
         [list addSubview:category];
+
         NSButton *pin = [NSButton checkboxWithTitle:@"置顶" target:self action:@selector(pinFeatureChanged:)];
         pin.identifier = row[@"key"];
+        pin.controlSize = NSControlSizeSmall;
         pin.state = [self.settings[@"pinnedFeatures"] containsObject:row[@"key"]] ? NSControlStateValueOn : NSControlStateValueOff;
-        pin.frame = NSMakeRect(343, y + 7, 68, 26);
+        pin.frame = NSMakeRect(432, rowY + 10, 58, 18);
         [pin setAccessibilityLabel:[row[@"title"] stringByAppendingString:@"：置顶"]];
         [list addSubview:pin];
+
         for (NSInteger delta = -1; delta <= 1; delta += 2) {
-            NSButton *move = [NSButton buttonWithTitle:delta < 0 ? @"↑" : @"↓" target:self action:@selector(moveFeature:)];
-            move.identifier = row[@"key"]; move.tag = delta;
+            NSButton *move = [NSButton buttonWithTitle:@"" target:self action:@selector(moveFeature:)];
+            move.image = delta < 0 ? upIcon : downIcon;
+            move.imagePosition = NSImageOnly;
+            move.controlSize = NSControlSizeSmall;
+            move.identifier = row[@"key"];
+            move.tag = delta;
             move.enabled = delta < 0 ? i > 0 : i + 1 < rows.count;
-            move.frame = NSMakeRect(delta < 0 ? 424 : 470, y + 6, 40, 28);
+            move.frame = NSMakeRect(delta < 0 ? 502 : 536, rowY + 8, 28, 22);
             [move setAccessibilityLabel:[NSString stringWithFormat:@"%@：%@", row[@"title"], delta < 0 ? @"上移" : @"下移"]];
             [list addSubview:move];
         }
+
+        if (i + 1 < rows.count) {
+            NSBox *divider = [[NSBox alloc] initWithFrame:NSMakeRect(36, rowY, 546, 1)];
+            divider.boxType = NSBoxSeparator;
+            [list addSubview:divider];
+        }
+        cursorY = rowY;
     }
-    [list scrollPoint:NSMakePoint(0, height - 378)];
+
+    [list scrollPoint:NSMakePoint(0, MAX(0, height - 384))];
+
     NSButton *all = [NSButton buttonWithTitle:@"全部启用" target:self action:@selector(enableAllSettings:)];
-    all.frame = NSMakeRect(266, 34, 100, 34); [root addSubview:all];
+    all.frame = NSMakeRect(232, 30, 92, 28);
+    [root addSubview:all];
+
     NSButton *reset = [NSButton buttonWithTitle:@"重置菜单" target:self action:@selector(resetSettings:)];
-    reset.frame = NSMakeRect(376, 34, 110, 34); [root addSubview:reset];
+    reset.frame = NSMakeRect(334, 30, 92, 28);
+    [root addSubview:reset];
+
+    NSUInteger pinnedCount = [self.settings[@"pinnedFeatures"] count];
+    NSString *summaryText = hasCustomApps
+        ? [NSString stringWithFormat:@"已启用 %lu / %lu 项 · 置顶 %lu 项 · 应用 %lu 个",
+           (unsigned long)enabledCount, (unsigned long)rows.count, (unsigned long)pinnedCount, (unsigned long)applications.count]
+        : [NSString stringWithFormat:@"已启用 %lu / %lu 项 · 已置顶 %lu 项",
+           (unsigned long)enabledCount, (unsigned long)rows.count, (unsigned long)pinnedCount];
+    NSTextField *summary = [self labelWithText:summaryText size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    summary.alignment = NSTextAlignmentRight;
+    summary.frame = NSMakeRect(442, 36, 390, 16);
+    [root addSubview:summary];
 }
 
 - (void)addTemplatePageToView:(NSView *)root {
-    [self addPageTitle:@"文件模板" hint:@"选择文件类型后直接编辑默认内容，新建该类型文件时会套用这里的模板。" toView:root];
+    [self addPageTitle:@"文件模板" hint:@"编辑各类型新建文件的默认内容，或导入文件与文件夹模板。" toView:root];
 
-    NSTextField *typeLabel = [self labelWithText:@"文件类型" size:13 bold:YES color:NSColor.secondaryLabelColor];
-    typeLabel.frame = NSMakeRect(276, 486, 120, 22);
-    [root addSubview:typeLabel];
+    [root addSubview:[self settingsSectionLabelWithText:@"文本模板编辑器" frame:NSMakeRect(234, 482, 300, 16)]];
+
+    NSBox *editorCard = [self settingsCardWithFrame:NSMakeRect(232, 184, 600, 290)];
+    [root addSubview:editorCard];
+    NSView *editorContent = editorCard.contentView;
+
+    NSTextField *typeLabel = [self labelWithText:@"文件类型" size:13 weight:NSFontWeightMedium color:NSColor.labelColor];
+    typeLabel.frame = NSMakeRect(16, 255, 62, 18);
+    [editorContent addSubview:typeLabel];
 
     NSArray<NSString *> *extensions = @[@"txt", @"md", @"json", @"csv", @"html", @"yaml", @"xml", @"sh", @"py", @"js", @"ts", @"css"];
-    self.templatePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(276, 452, 190, 30)];
+    self.templatePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(84, 251, 146, 26)];
     [self.templatePopup addItemsWithTitles:extensions];
+    for (NSMenuItem *item in self.templatePopup.itemArray) item.image = QRFileIcon(item.title);
     [self.templatePopup selectItemWithTitle:@"md"];
     self.templatePopup.target = self;
     self.templatePopup.action = @selector(templateExtensionChanged:);
-    [root addSubview:self.templatePopup];
+    [editorContent addSubview:self.templatePopup];
 
-    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:NSMakeRect(276, 222, 560, 212)];
+    NSButton *reset = [NSButton buttonWithTitle:@"恢复默认" target:self action:@selector(resetSelectedTemplate:)];
+    reset.frame = NSMakeRect(386, 250, 92, 28);
+    [editorContent addSubview:reset];
+
+    NSButton *save = [NSButton buttonWithTitle:@"保存模板" target:self action:@selector(saveTemplatePage:)];
+    save.frame = NSMakeRect(486, 250, 96, 28);
+    [editorContent addSubview:save];
+
+    [self addCardSeparatorAtY:238 inset:16 toCard:editorCard];
+
+    NSBox *textFrame = [[NSBox alloc] initWithFrame:NSMakeRect(16, 16, 566, 208)];
+    textFrame.boxType = NSBoxCustom;
+    textFrame.titlePosition = NSNoTitle;
+    textFrame.contentViewMargins = NSZeroSize;
+    textFrame.cornerRadius = 7;
+    textFrame.borderWidth = 1;
+    textFrame.fillColor = NSColor.textBackgroundColor;
+    textFrame.borderColor = [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        NSAppearanceName match = [appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+        if ([match isEqualToString:NSAppearanceNameDarkAqua]) {
+            return [NSColor.labelColor colorWithAlphaComponent:0.12];
+        }
+        return [NSColor.labelColor colorWithAlphaComponent:0.10];
+    }];
+    [editorContent addSubview:textFrame];
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame:textFrame.contentView.bounds];
     scrollView.hasVerticalScroller = YES;
-    scrollView.borderType = NSBezelBorder;
-    [root addSubview:scrollView];
+    scrollView.autohidesScrollers = YES;
+    scrollView.borderType = NSNoBorder;
+    scrollView.drawsBackground = NO;
+    [textFrame.contentView addSubview:scrollView];
 
-    self.templateTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 560, 212)];
+    self.templateTextView = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 564, 206)];
+    self.templateTextView.autoresizingMask = NSViewWidthSizable;
     self.templateTextView.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+    self.templateTextView.textColor = NSColor.labelColor;
+    self.templateTextView.insertionPointColor = NSColor.labelColor;
+    self.templateTextView.backgroundColor = NSColor.textBackgroundColor;
+    self.templateTextView.textContainerInset = NSMakeSize(10, 10);
+    self.templateTextView.richText = NO;
+    self.templateTextView.automaticQuoteSubstitutionEnabled = NO;
+    self.templateTextView.automaticDashSubstitutionEnabled = NO;
     scrollView.documentView = self.templateTextView;
     [self templateExtensionChanged:self.templatePopup];
 
-    NSButton *save = [NSButton buttonWithTitle:@"保存模板" target:self action:@selector(saveTemplatePage:)];
-    save.frame = NSMakeRect(276, 174, 110, 34);
-    [root addSubview:save];
+    [root addSubview:[self settingsSectionLabelWithText:@"导入外部模板" frame:NSMakeRect(234, 148, 300, 16)]];
 
-    NSButton *reset = [NSButton buttonWithTitle:@"恢复该类型默认" target:self action:@selector(resetSelectedTemplate:)];
-    reset.frame = NSMakeRect(396, 174, 130, 34);
-    [root addSubview:reset];
-    NSTextField *importLabel = [self labelWithText:@"导入文件或文件夹模板（包括 Office 文件）" size:13 bold:YES color:NSColor.labelColor];
-    importLabel.frame = NSMakeRect(276, 134, 550, 24); [root addSubview:importLabel];
-    self.importedTemplatePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(276, 94, 330, 30)];
-    for (NSDictionary *entry in self.settings[@"importedTemplates"]) [self.importedTemplatePopup addItemWithTitle:entry[@"name"]];
-    [root addSubview:self.importedTemplatePopup];
+    NSBox *importCard = [self settingsCardWithFrame:NSMakeRect(232, 36, 600, 104)];
+    [root addSubview:importCard];
+    NSView *importContent = importCard.contentView;
+
+    NSArray *importedEntries = [self.settings[@"importedTemplates"] isKindOfClass:NSArray.class] ? self.settings[@"importedTemplates"] : @[];
+
+    NSTextField *importLabel = [self labelWithText:@"文件与文件夹模板" size:13 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    importLabel.frame = NSMakeRect(16, 71, 220, 18);
+    [importContent addSubview:importLabel];
+
+    [importContent addSubview:[self settingsStatusPillWithText:[NSString stringWithFormat:@"已导入 %lu 个", (unsigned long)importedEntries.count]
+                                                     textColor:NSColor.secondaryLabelColor
+                                                     fillColor:[NSColor.labelColor colorWithAlphaComponent:0.07]
+                                                      topRight:NSMakePoint(582, 89)]];
+
+    NSTextField *help = [self labelWithText:@"支持 Office 文档与文件夹，导入时保存独立副本，可在右键「新建文件」中使用。" size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    help.frame = NSMakeRect(16, 51, 566, 16);
+    [importContent addSubview:help];
+
+    self.importedTemplatePopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(16, 14, 386, 26)];
+    for (NSDictionary *entry in importedEntries) [self.importedTemplatePopup addItemWithTitle:entry[@"name"]];
+    [importContent addSubview:self.importedTemplatePopup];
+
     NSButton *import = [NSButton buttonWithTitle:@"导入…" target:self action:@selector(importTemplate:)];
-    import.frame = NSMakeRect(620, 94, 94, 30); [root addSubview:import];
+    import.frame = NSMakeRect(410, 13, 84, 28);
+    [importContent addSubview:import];
+
     NSButton *remove = [NSButton buttonWithTitle:@"移除" target:self action:@selector(removeImportedTemplate:)];
-    remove.frame = NSMakeRect(724, 94, 90, 30); [root addSubview:remove];
-    NSTextField *help = [self labelWithText:@"导入时保存副本。右键 → 新建文件 → 从导入模板新建。" size:12 bold:NO color:NSColor.secondaryLabelColor];
-    help.frame = NSMakeRect(276, 50, 550, 28); [root addSubview:help];
+    remove.frame = NSMakeRect(502, 13, 80, 28);
+    remove.enabled = importedEntries.count > 0;
+    [importContent addSubview:remove];
 }
 
 - (void)addFavoriteDirectoryPageToView:(NSView *)root {
-    [self addPageTitle:@"常用目录" hint:@"设置后会出现在“复制到”和“移动到”菜单里，每个槽位可独立修改。" toView:root];
+    [self addPageTitle:@"常用目录" hint:@"配置后将出现在“复制到”与“移动到”菜单中。" toView:root];
+
+    [root addSubview:[self settingsSectionLabelWithText:@"快捷目标目录" frame:NSMakeRect(234, 482, 300, 16)]];
+
+    NSBox *card = [self settingsCardWithFrame:NSMakeRect(232, 268, 600, 206)];
+    [root addSubview:card];
+    NSView *content = card.contentView;
+    BOOL anyConfigured = NO;
 
     for (NSInteger i = 1; i <= 3; i++) {
-        CGFloat y = 454 - (i - 1) * 92;
-        NSString *name = self.settings[[NSString stringWithFormat:@"favoriteDir%ldName", (long)i]] ?: @"未设置";
+        CGFloat rowY = 136 - (i - 1) * 68;
+        if (i > 1) {
+            [self addCardSeparatorAtY:(rowY + 68) inset:16 toCard:card];
+        }
+
+        NSString *name = self.settings[[NSString stringWithFormat:@"favoriteDir%ldName", (long)i]] ?: @"";
         NSString *path = self.settings[[NSString stringWithFormat:@"favoriteDir%ldPath", (long)i]] ?: @"";
-        NSString *displayPath = path.length > 0 ? path : @"选择一个常用文件夹";
+        BOOL hasPath = path.length > 0;
+        if (hasPath) anyConfigured = YES;
 
-        NSTextField *slot = [self labelWithText:[NSString stringWithFormat:@"目录 %ld", (long)i] size:14 bold:YES color:NSColor.labelColor];
-        slot.frame = NSMakeRect(276, y + 38, 80, 22);
-        [root addSubview:slot];
+        NSColor *badgeTint = hasPath ? NSColor.controlAccentColor : NSColor.secondaryLabelColor;
+        NSColor *badgeFill = hasPath ? [NSColor.controlAccentColor colorWithAlphaComponent:0.13] : [NSColor.labelColor colorWithAlphaComponent:0.06];
+        [content addSubview:[self settingsIconBadgeWithSymbol:@"folder"
+                                                    tintColor:badgeTint
+                                              backgroundColor:badgeFill
+                                                        frame:NSMakeRect(16, rowY + 17, 34, 34)
+                                              symbolPointSize:15]];
 
-        NSTextField *nameLabel = [self labelWithText:name size:14 bold:NO color:NSColor.labelColor];
-        nameLabel.frame = NSMakeRect(356, y + 38, 220, 22);
-        [root addSubview:nameLabel];
+        NSString *titleText = hasPath
+            ? [NSString stringWithFormat:@"目录 %ld · %@", (long)i, name.length > 0 ? name : path.lastPathComponent]
+            : [NSString stringWithFormat:@"目录 %ld", (long)i];
+        NSTextField *titleLabel = [self labelWithText:titleText size:13.5 weight:NSFontWeightSemibold color:NSColor.labelColor];
+        titleLabel.frame = NSMakeRect(62, rowY + 37, 416, 18);
+        titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        [content addSubview:titleLabel];
 
-        NSTextField *pathLabel = [self labelWithText:displayPath size:12 bold:NO color:NSColor.secondaryLabelColor];
-        pathLabel.frame = NSMakeRect(356, y + 14, 330, 20);
-        [root addSubview:pathLabel];
+        NSTextField *pathLabel = [self labelWithText:(hasPath ? path : @"尚未设置目录")
+                                                size:12
+                                              weight:NSFontWeightRegular
+                                               color:(hasPath ? NSColor.secondaryLabelColor : NSColor.tertiaryLabelColor)];
+        pathLabel.frame = NSMakeRect(62, rowY + 16, 416, 16);
+        pathLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+        [content addSubview:pathLabel];
 
-        NSButton *choose = [NSButton buttonWithTitle:@"选择文件夹" target:self action:@selector(chooseFavoriteDirectoryButton:)];
-        choose.frame = NSMakeRect(700, y + 24, 110, 30);
+        NSButton *choose = [NSButton buttonWithTitle:(hasPath ? @"更换…" : @"选择…") target:self action:@selector(chooseFavoriteDirectoryButton:)];
+        choose.frame = NSMakeRect(492, rowY + 20, 90, 28);
         choose.tag = i;
-        [root addSubview:choose];
+        [content addSubview:choose];
     }
 
     NSButton *clear = [NSButton buttonWithTitle:@"清空全部" target:self action:@selector(clearFavoriteDirectories:)];
-    clear.frame = NSMakeRect(276, 162, 100, 34);
+    clear.frame = NSMakeRect(232, 224, 96, 28);
+    clear.enabled = anyConfigured;
     [root addSubview:clear];
+
+    NSTextField *footerNote = [self labelWithText:@"最多支持固定 3 个常用位置，选中文件后可一键复制或移动过去。" size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    footerNote.frame = NSMakeRect(340, 230, 492, 16);
+    [root addSubview:footerNote];
 }
 
 - (void)addTerminalPageToView:(NSView *)root {
-    [self addPageTitle:@"打开方式" hint:@"选择终端与常用应用，也可以直接使用 VS Code 或 Cursor。" toView:root];
+    [self addPageTitle:@"打开方式" hint:@"配置默认终端与常用应用；添加一级菜单应用请前往「右键菜单」。" toView:root];
 
-    NSTextField *label = [self labelWithText:@"默认终端" size:13 bold:YES color:NSColor.secondaryLabelColor];
-    label.frame = NSMakeRect(276, 486, 120, 22);
-    [root addSubview:label];
+    [root addSubview:[self settingsSectionLabelWithText:@"默认终端" frame:NSMakeRect(234, 482, 300, 16)]];
 
-    self.terminalPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(276, 452, 260, 30)];
-    [self.terminalPopup addItemsWithTitles:@[@"Terminal", @"iTerm2", @"Warp"]];
-    NSString *preference = self.settings[@"terminalPreference"] ?: @"terminal";
-    if ([preference isEqualToString:@"iterm"]) {
-        [self.terminalPopup selectItemWithTitle:@"iTerm2"];
-    } else if ([preference isEqualToString:@"warp"]) {
-        [self.terminalPopup selectItemWithTitle:@"Warp"];
-    } else {
-        [self.terminalPopup selectItemWithTitle:@"Terminal"];
+    NSBox *terminalCard = [self settingsCardWithFrame:NSMakeRect(232, 398, 600, 76)];
+    [root addSubview:terminalCard];
+    NSView *terminalContent = terminalCard.contentView;
+
+    NSString *selectedTerminalKey = [self.settings[@"terminalPreference"] isKindOfClass:NSString.class] ? self.settings[@"terminalPreference"] : @"terminal";
+    NSURL *selectedTerminalURL = nil;
+    for (NSDictionary *terminal in QRTerminals()) {
+        if ([terminal[@"key"] isEqual:selectedTerminalKey]) {
+            selectedTerminalURL = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:terminal[@"bundle"]];
+            break;
+        }
     }
-    [root addSubview:self.terminalPopup];
+    if (selectedTerminalURL) {
+        NSImageView *terminalIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(16, 20, 34, 34)];
+        terminalIcon.image = [[NSWorkspace sharedWorkspace] iconForFile:selectedTerminalURL.path];
+        terminalIcon.imageScaling = NSImageScaleProportionallyUpOrDown;
+        [terminalContent addSubview:terminalIcon];
+    } else {
+        [terminalContent addSubview:[self settingsIconBadgeWithSymbol:@"terminal"
+                                                            tintColor:NSColor.secondaryLabelColor
+                                                      backgroundColor:[NSColor.labelColor colorWithAlphaComponent:0.06]
+                                                                frame:NSMakeRect(16, 20, 34, 34)
+                                                      symbolPointSize:15]];
+    }
 
-    NSButton *save = [NSButton buttonWithTitle:@"保存偏好" target:self action:@selector(saveTerminalPage:)];
-    save.frame = NSMakeRect(276, 402, 110, 34);
-    [root addSubview:save];
-    NSString *application = self.settings[@"preferredApplication"];
-    NSTextField *app = [self labelWithText:application.length ? application : @"尚未设置常用应用" size:13 bold:NO color:NSColor.secondaryLabelColor];
-    app.frame = NSMakeRect(276, 300, 550, 44); app.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [root addSubview:app];
-    NSButton *choose = [NSButton buttonWithTitle:@"选择常用应用…" target:self action:@selector(choosePreferredApplication:)];
-    choose.frame = NSMakeRect(276, 256, 160, 34); [root addSubview:choose];
+    NSTextField *terminalTitle = [self labelWithText:@"在终端打开" size:13.5 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    terminalTitle.frame = NSMakeRect(62, 40, 260, 18);
+    [terminalContent addSubview:terminalTitle];
+
+    NSTextField *terminalSubtitle = [self labelWithText:@"右键文件时打开其所在文件夹" size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    terminalSubtitle.frame = NSMakeRect(62, 19, 260, 16);
+    [terminalContent addSubview:terminalSubtitle];
+
+    self.terminalPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(338, 24, 158, 26)];
+    NSArray *selectedBundles = [self.settings[@"customOpenApplications"] valueForKey:@"bundleIdentifier"];
+    for (NSDictionary *terminal in QRTerminals()) {
+        if ([terminal[@"key"] isEqual:@"pebrel"] && ![selectedBundles containsObject:terminal[@"bundle"]] &&
+            ![self.settings[@"terminalPreference"] isEqual:terminal[@"key"]]) continue;
+        [self.terminalPopup addItemWithTitle:terminal[@"name"]];
+        NSMenuItem *item = self.terminalPopup.lastItem;
+        item.representedObject = terminal[@"key"];
+        NSURL *appURL = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:terminal[@"bundle"]];
+        NSImage *menuIcon = [self menuBarSafeAppIconAtURL:appURL size:16.0] ?: [self symbolImageNamed:@"terminal" pointSize:12.5 weight:NSFontWeightRegular];
+        item.image = menuIcon;
+        if ([terminal[@"key"] isEqual:self.settings[@"terminalPreference"]]) [self.terminalPopup selectItem:item];
+    }
+    [terminalContent addSubview:self.terminalPopup];
+
+    NSButton *save = [NSButton buttonWithTitle:@"保存" target:self action:@selector(saveTerminalPage:)];
+    save.frame = NSMakeRect(504, 23, 78, 28);
+    [terminalContent addSubview:save];
+
+    [root addSubview:[self settingsSectionLabelWithText:@"常用应用" frame:NSMakeRect(234, 362, 300, 16)]];
+
+    NSBox *preferredCard = [self settingsCardWithFrame:NSMakeRect(232, 232, 600, 122)];
+    [root addSubview:preferredCard];
+    NSView *preferredContent = preferredCard.contentView;
+
+    NSString *preferredPath = [self.settings[@"preferredApplication"] isKindOfClass:NSString.class] ? self.settings[@"preferredApplication"] : @"";
+    NSURL *preferredURL = preferredPath.length ? [NSURL fileURLWithPath:preferredPath] : nil;
+    BOOL preferredValid = preferredURL && [self isValidApplicationURL:preferredURL];
+
+    NSTextField *preferredTitle = [self labelWithText:@"“用常用应用打开”默认目标" size:13 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    preferredTitle.frame = NSMakeRect(16, 90, 320, 18);
+    [preferredContent addSubview:preferredTitle];
+
+    NSString *statusText = preferredValid ? @"已设定" : (preferredPath.length ? @"应用不可用" : @"未设定");
+    NSColor *statusTextColor = preferredValid ? NSColor.systemGreenColor : (preferredPath.length ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor);
+    NSColor *statusFillColor = preferredValid
+        ? [NSColor.systemGreenColor colorWithAlphaComponent:0.14]
+        : (preferredPath.length ? [NSColor.systemOrangeColor colorWithAlphaComponent:0.14] : [NSColor.labelColor colorWithAlphaComponent:0.07]);
+    [preferredContent addSubview:[self settingsStatusPillWithText:statusText
+                                                        textColor:statusTextColor
+                                                        fillColor:statusFillColor
+                                                         topRight:NSMakePoint(582, 108)]];
+
+    [self addCardSeparatorAtY:76 inset:16 toCard:preferredCard];
+
+    if (preferredValid) {
+        NSImageView *preferredIcon = [[NSImageView alloc] initWithFrame:NSMakeRect(16, 19, 38, 38)];
+        preferredIcon.image = [[NSWorkspace sharedWorkspace] iconForFile:preferredURL.path];
+        preferredIcon.imageScaling = NSImageScaleProportionallyUpOrDown;
+        [preferredContent addSubview:preferredIcon];
+    } else {
+        NSColor *placeholderTint = preferredPath.length ? NSColor.systemOrangeColor : NSColor.tertiaryLabelColor;
+        [preferredContent addSubview:[self settingsIconBadgeWithSymbol:@"app.dashed"
+                                                             tintColor:placeholderTint
+                                                       backgroundColor:[NSColor.labelColor colorWithAlphaComponent:0.05]
+                                                                 frame:NSMakeRect(16, 19, 38, 38)
+                                                       symbolPointSize:17]];
+    }
+
+    NSString *preferredName = preferredValid ? [self applicationDisplayNameAtURL:preferredURL] : (preferredPath.length ? @"常用应用不可用" : @"尚未选择常用应用");
+    NSTextField *preferredNameLabel = [self labelWithText:preferredName size:13.5 weight:NSFontWeightSemibold color:(preferredValid ? NSColor.labelColor : NSColor.secondaryLabelColor)];
+    preferredNameLabel.frame = NSMakeRect(66, 40, 334, 18);
+    preferredNameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [preferredContent addSubview:preferredNameLabel];
+
+    NSString *preferredDetail = preferredPath.length ? preferredPath : @"未设定时，首次点击该菜单项会自动弹出应用选择器";
+    NSTextField *preferredPathLabel = [self labelWithText:preferredDetail size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    preferredPathLabel.frame = NSMakeRect(66, 19, 334, 16);
+    preferredPathLabel.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [preferredContent addSubview:preferredPathLabel];
+
+    NSButton *clear = [NSButton buttonWithTitle:@"清除" target:self action:@selector(clearPreferredApplication:)];
+    clear.frame = NSMakeRect(410, 24, 72, 28);
+    clear.enabled = preferredPath.length > 0;
+    [preferredContent addSubview:clear];
+
+    NSButton *choose = [NSButton buttonWithTitle:(preferredPath.length ? @"更换…" : @"选择应用…") target:self action:@selector(choosePreferredApplication:)];
+    choose.frame = NSMakeRect(490, 24, 92, 28);
+    [preferredContent addSubview:choose];
+
+    [root addSubview:[self settingsSectionLabelWithText:@"右键菜单中的其他打开方式" frame:NSMakeRect(234, 196, 300, 16)]];
+
+    NSBox *quickAccessCard = [self settingsCardWithFrame:NSMakeRect(232, 76, 600, 112)];
+    [root addSubview:quickAccessCard];
+    NSView *quickContent = quickAccessCard.contentView;
+
+    [quickContent addSubview:[self settingsIconBadgeWithSymbol:@"contextualmenu.and.cursorarrow"
+                                                     tintColor:NSColor.controlAccentColor
+                                               backgroundColor:[NSColor.controlAccentColor colorWithAlphaComponent:0.13]
+                                                         frame:NSMakeRect(16, 67, 32, 32)
+                                               symbolPointSize:14]];
+
+    NSArray *customApps = [self.settings[@"customOpenApplications"] isKindOfClass:NSArray.class] ? self.settings[@"customOpenApplications"] : @[];
+    NSTextField *customTitle = [self labelWithText:@"一级菜单自定义应用" size:13 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    customTitle.frame = NSMakeRect(58, 86, 260, 18);
+    [quickContent addSubview:customTitle];
+
+    NSString *customDetail = customApps.count > 0
+        ? [NSString stringWithFormat:@"已添加 %lu 个应用，直接显示在访达右键一级菜单。", (unsigned long)customApps.count]
+        : @"可将任意本地应用直接添加到访达右键一级菜单。";
+    NSTextField *customSubtitle = [self labelWithText:customDetail size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    customSubtitle.frame = NSMakeRect(58, 65, 404, 16);
+    customSubtitle.lineBreakMode = NSLineBreakByTruncatingTail;
+    [quickContent addSubview:customSubtitle];
+
+    NSButton *goMenu = [NSButton buttonWithTitle:@"前往右键菜单…" target:self action:@selector(settingNavigationClicked:)];
+    goMenu.identifier = @"menu";
+    goMenu.frame = NSMakeRect(472, 69, 110, 28);
+    [quickContent addSubview:goMenu];
+
+    [self addCardSeparatorAtY:55 inset:16 toCard:quickAccessCard];
+
+    BOOL hasVSCode = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:@"com.microsoft.VSCode"] != nil;
+    BOOL hasCursor = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:@"com.todesktop.230313mzl4w4u92"] != nil;
+    NSTextField *builtinTitle = [self labelWithText:@"内置打开项检测" size:12.5 weight:NSFontWeightMedium color:NSColor.labelColor];
+    builtinTitle.frame = NSMakeRect(16, 29, 200, 17);
+    [quickContent addSubview:builtinTitle];
+
+    NSString *builtinStatus = [NSString stringWithFormat:@"VS Code：%@   ·   Cursor：%@   ·   临时选择：每次弹窗指定应用",
+                               hasVSCode ? @"已安装" : @"未检测到",
+                               hasCursor ? @"已安装" : @"未检测到"];
+    NSTextField *builtinDetail = [self labelWithText:builtinStatus size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    builtinDetail.frame = NSMakeRect(16, 10, 566, 16);
+    builtinDetail.lineBreakMode = NSLineBreakByTruncatingTail;
+    [quickContent addSubview:builtinDetail];
 }
 
 - (void)addLoginPageToView:(NSView *)root {
     BOOL enabled = [self isLoginItemEnabled];
-    [self addPageTitle:@"开机启动" hint:@"控制登录 macOS 后是否自动启动菜单栏 App。" toView:root];
+    [self addPageTitle:@"开机启动" hint:@"控制登录 macOS 后是否自动启动 Puncta。" toView:root];
 
-    NSTextField *status = [self labelWithText:(enabled ? @"当前状态：已开启" : @"当前状态：未开启") size:18 bold:YES color:NSColor.labelColor];
-    status.frame = NSMakeRect(276, 454, 260, 30);
-    [root addSubview:status];
+    [root addSubview:[self settingsSectionLabelWithText:@"启动行为" frame:NSMakeRect(234, 482, 300, 16)]];
 
-    NSTextField *detail = [self labelWithText:(enabled ? @"下次登录会自动启动 QuickRightMenu。" : @"下次登录不会自动启动 QuickRightMenu。") size:14 bold:NO color:NSColor.secondaryLabelColor];
-    detail.frame = NSMakeRect(276, 420, 420, 24);
-    [root addSubview:detail];
+    NSBox *card = [self settingsCardWithFrame:NSMakeRect(232, 398, 600, 76)];
+    [root addSubview:card];
+    NSView *content = card.contentView;
+
+    NSColor *badgeTint = enabled ? NSColor.systemGreenColor : NSColor.secondaryLabelColor;
+    NSColor *badgeFill = enabled ? [NSColor.systemGreenColor colorWithAlphaComponent:0.14] : [NSColor.labelColor colorWithAlphaComponent:0.06];
+    [content addSubview:[self settingsIconBadgeWithSymbol:@"power"
+                                                tintColor:badgeTint
+                                          backgroundColor:badgeFill
+                                                    frame:NSMakeRect(16, 20, 34, 34)
+                                          symbolPointSize:15]];
+
+    NSTextField *status = [self labelWithText:@"登录时自动启动" size:13.5 weight:NSFontWeightSemibold color:NSColor.labelColor];
+    status.frame = NSMakeRect(62, 40, 160, 18);
+    [status sizeToFit];
+    [content addSubview:status];
+
+    NSBox *pill = [self settingsStatusPillWithText:(enabled ? @"已开启" : @"未开启")
+                                         textColor:(enabled ? NSColor.systemGreenColor : NSColor.secondaryLabelColor)
+                                         fillColor:(enabled ? [NSColor.systemGreenColor colorWithAlphaComponent:0.14] : [NSColor.labelColor colorWithAlphaComponent:0.07])
+                                          topRight:NSMakePoint(0, 59)];
+    NSRect pillFrame = pill.frame;
+    pillFrame.origin.x = ceil(NSMaxX(status.frame)) + 8.0;
+    pill.frame = pillFrame;
+    [content addSubview:pill];
+
+    NSTextField *detail = [self labelWithText:(enabled ? @"已开启，下次登录会自动在菜单栏静默运行。" : @"未开启，需要手动打开 Puncta。")
+                                         size:12
+                                       weight:NSFontWeightRegular
+                                        color:NSColor.secondaryLabelColor];
+    detail.frame = NSMakeRect(62, 19, 384, 16);
+    [content addSubview:detail];
 
     NSButton *toggle = [NSButton buttonWithTitle:(enabled ? @"关闭开机启动" : @"开启开机启动") target:self action:@selector(toggleLoginItem:)];
-    toggle.frame = NSMakeRect(276, 366, 130, 34);
-    [root addSubview:toggle];
+    toggle.frame = NSMakeRect(462, 23, 120, 28);
+    [content addSubview:toggle];
+
+    NSTextField *footerNote = [self labelWithText:@"开启后仅在系统菜单栏驻留后台图标，不会在登录时主动弹出设置窗口。" size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    footerNote.frame = NSMakeRect(234, 370, 596, 16);
+    [root addSubview:footerNote];
 }
 
 - (NSTextField *)labelWithText:(NSString *)text size:(CGFloat)size bold:(BOOL)bold color:(NSColor *)color {
+    return [self labelWithText:text size:size weight:(bold ? NSFontWeightBold : NSFontWeightRegular) color:color];
+}
+
+- (NSTextField *)labelWithText:(NSString *)text size:(CGFloat)size weight:(NSFontWeight)weight color:(NSColor *)color {
     NSTextField *label = [NSTextField labelWithString:text];
-    label.font = bold ? [NSFont boldSystemFontOfSize:size] : [NSFont systemFontOfSize:size];
+    label.font = [NSFont systemFontOfSize:size weight:weight];
     label.textColor = color;
     return label;
 }
@@ -597,8 +1384,56 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     [self rebuildSettingsWindow];
 }
 
+// Test effective access without reading any database contents.
+- (NSNumber *)diskAccessAvailable {
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/com.apple.TCC/TCC.db"];
+    int descriptor = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (descriptor >= 0) {
+        close(descriptor);
+        return @YES;
+    }
+    return (errno == EPERM || errno == EACCES) ? @NO : nil;
+}
+
+- (void)updatePermissionStatus:(NSTextField *)label available:(NSNumber *)available {
+    label.stringValue = !available ? @"无法检测" : available.boolValue ? @"✓ 已开启" : @"未开启";
+    label.textColor = available.boolValue ? NSColor.systemGreenColor : NSColor.secondaryLabelColor;
+}
+
+- (void)refreshPermissions {
+    [self updatePermissionStatus:self.finderStatus available:@(FIFinderSyncController.extensionEnabled)];
+    [self updatePermissionStatus:self.diskStatus available:[self diskAccessAvailable]];
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    if (self.permissionTimer.valid) [self refreshPermissions];
+}
+
+- (void)presentSettingsWindow {
+    [self.settingsWindow makeKeyAndOrderFront:nil];
+    [self startPermissionUpdates];
+}
+
+- (void)startPermissionUpdates {
+    if (![self.settingsPage isEqualToString:@"permissions"] || self.permissionTimer.valid) return;
+    [self refreshPermissions];
+    __weak typeof(self) weakSelf = self;
+    self.permissionTimer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+        [weakSelf refreshPermissions];
+    }];
+}
+
+- (void)windowWillClose:(NSNotification *)notification {
+    [self stopPermissionUpdates];
+}
+
+- (void)stopPermissionUpdates {
+    [self.permissionTimer invalidate];
+    self.permissionTimer = nil;
+}
+
 - (void)openFinderExtensionSettings:(id)sender {
-    [self openSystemSettingsURLString:@"x-apple.systempreferences:com.apple.ExtensionsPreferences"];
+    [FIFinderSyncController showExtensionManagementInterface];
 }
 
 - (void)openFullDiskAccessSettings:(id)sender {
@@ -625,12 +1460,16 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 
 - (void)checkForUpdatesManually:(id)sender {
     self.updateCheckFinished = NO;
+    self.updateCheckFailed = NO;
     self.settingsPage = @"update";
     [self rebuildSettingsWindow];
     [self checkForUpdatesSilently];
 }
 
 - (void)openReleasePage:(id)sender {
+    if (QRReleasesURL.length == 0) {
+        return;
+    }
     NSString *urlString = self.latestDownloadURL.length > 0 ? self.latestDownloadURL : QRReleasesURL;
     NSURL *url = [NSURL URLWithString:urlString];
     if (url) {
@@ -643,9 +1482,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
         self.settings[row[@"key"]] = @YES;
     }
     [self saveSettings];
-    [self.settingsWindow close];
-    self.settingsWindow = [self buildSettingsWindow];
-    [self.settingsWindow makeKeyAndOrderFront:nil];
+    [self rebuildSettingsWindow];
 }
 
 - (void)resetSettings:(id)sender {
@@ -658,15 +1495,23 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (void)checkForUpdatesSilently {
+    if (QRLatestReleaseAPI.length == 0) {
+        self.updateCheckFinished = YES;
+        return;
+    }
     NSURL *url = [NSURL URLWithString:QRLatestReleaseAPI];
     if (!url) {
+        self.updateCheckFinished = YES;
         return;
     }
 
     NSURLRequest *request = [NSURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12];
     [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        if (error || data.length == 0) {
+        NSDictionary *json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL] : nil;
+        NSString *version = [json isKindOfClass:NSDictionary.class] ? [self normalizedVersionFromTag:json[@"tag_name"]] : nil;
+        if (error || [(NSHTTPURLResponse *)response statusCode] != 200 || !version.length) {
             dispatch_async(dispatch_get_main_queue(), ^{
+                self.updateCheckFailed = YES;
                 self.updateCheckFinished = YES;
                 if ([self.settingsPage isEqualToString:@"update"]) {
                     [self rebuildSettingsWindow];
@@ -675,13 +1520,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
             return;
         }
 
-        NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-        if (![json isKindOfClass:NSDictionary.class]) {
-            return;
-        }
-        NSString *tag = json[@"tag_name"];
         NSString *htmlURL = json[@"html_url"];
-        NSString *version = [self normalizedVersionFromTag:tag];
         NSString *downloadURL = [self downloadURLFromReleaseJSON:json fallback:htmlURL];
         BOOL isNewer = [self isVersion:version newerThanVersion:QRProductVersion];
 
@@ -689,6 +1528,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
             self.latestVersion = version;
             self.latestDownloadURL = downloadURL;
             self.updateAvailable = isNewer;
+            self.updateCheckFailed = NO;
             self.updateCheckFinished = YES;
             if (isNewer) {
                 self.settingsPage = @"update";
@@ -719,7 +1559,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
             }
             NSString *name = asset[@"name"];
             NSString *url = asset[@"browser_download_url"];
-            if ([name containsString:@"macOS.zip"] && [url isKindOfClass:NSString.class]) {
+            if ([name isKindOfClass:NSString.class] && [name hasSuffix:@"-macOS-arm64.dmg"] && [url isKindOfClass:NSString.class]) {
                 return url;
             }
         }
@@ -762,7 +1602,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (NSURL *)commandDirectoryURL {
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Containers/com.liaowenbin.QuickRightMenu.Extension/Data/Library/Application Support/QuickRightMenuCommands"];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Containers/com.puncta.macos.extension/Data/Library/Application Support/PunctaCommands"];
     return [NSURL fileURLWithPath:path];
 }
 
@@ -774,7 +1614,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 - (void)handleCommandURLString:(NSString *)urlString source:(NSString *)source {
     [self log:[NSString stringWithFormat:@"%@ %@", source, urlString ?: @""]];
     NSURLComponents *components = [NSURLComponents componentsWithString:urlString ?: @""];
-    if (![components.scheme isEqualToString:@"quickrightmenu"]) {
+    if (![components.scheme isEqualToString:@"puncta"]) {
         return;
     }
 
@@ -789,6 +1629,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     if (self.busy) { [self showError:@"当前操作尚未结束，请稍后再试。"]; return; }
     NSMutableSet *allowed = [NSMutableSet setWithArray:[QRFeatureRows() valueForKey:@"action"]];
     [allowed addObject:@"create"];
+    [allowed addObject:@"open-custom"];
     for (NSInteger i = 1; i <= 3; i++) {
         [allowed addObject:[NSString stringWithFormat:@"copy-to-favorite%ld", (long)i]];
         [allowed addObject:[NSString stringWithFormat:@"move-to-favorite%ld", (long)i]];
@@ -808,7 +1649,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
         [NSApp activateIgnoringOtherApps:YES]; if ([confirm runModal] != NSAlertFirstButtonReturn) return;
     }
     if ([command hasPrefix:@"clipboard-"]) { [self saveClipboardAtDirectory:directory format:[command substringFromIndex:10]]; return; }
-    if ([command hasPrefix:@"open-"]) { [self openPaths:selected directory:directory action:command]; return; }
+    if ([command hasPrefix:@"open-"]) { [self openPaths:selected directory:directory action:command customApplicationID:params[@"app"]]; return; }
     if ([command isEqualToString:@"project-create"] || [command isEqualToString:@"template-create"]) { [self createFromTemplateAtDirectory:directory imported:[command isEqualToString:@"template-create"]]; return; }
     if ([command hasPrefix:@"manifest-"]) { [self exportManifest:selected directory:directory format:[command substringFromIndex:9]]; return; }
     if ([command isEqualToString:@"pdf-images"] || [command isEqualToString:@"pdf-merge"]) { [self makePDF:selected directory:directory images:[command isEqualToString:@"pdf-images"]]; return; }
@@ -913,7 +1754,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     } else {
         [self log:[NSString stringWithFormat:@"create failed %@", error.localizedDescription ?: @"unknown"]];
         [self showError:[NSString stringWithFormat:@"创建文件失败：%@", error.localizedDescription ?: @"未知错误"]];
-        NSLog(@"QuickRightMenu create file failed: %@", error);
+        NSLog(@"Puncta create file failed: %@", error);
     }
 }
 
@@ -922,7 +1763,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (void)createOfficeFileAtURL:(NSURL *)fileURL extension:(NSString *)extension {
-    NSString *tempRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"QuickRightMenuOffice-%@-%u", NSUUID.UUID.UUIDString, arc4random_uniform(1000000)]];
+    NSString *tempRoot = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"PunctaOffice-%@-%u", NSUUID.UUID.UUIDString, arc4random_uniform(1000000)]];
     NSURL *tempURL = [NSURL fileURLWithPath:tempRoot];
     NSFileManager *fileManager = [NSFileManager defaultManager];
     NSError *error = nil;
@@ -987,13 +1828,13 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
         [task waitUntilExit];
     } @catch (NSException *exception) {
         if (error) {
-            *error = [NSError errorWithDomain:@"QuickRightMenu" code:20 userInfo:@{NSLocalizedDescriptionKey: exception.reason ?: @"zip 执行失败"}];
+            *error = [NSError errorWithDomain:@"Puncta" code:20 userInfo:@{NSLocalizedDescriptionKey: exception.reason ?: @"zip 执行失败"}];
         }
         return NO;
     }
     if (task.terminationStatus != 0) {
         if (error) {
-            *error = [NSError errorWithDomain:@"QuickRightMenu" code:21 userInfo:@{NSLocalizedDescriptionKey: @"zip 打包失败"}];
+            *error = [NSError errorWithDomain:@"Puncta" code:21 userInfo:@{NSLocalizedDescriptionKey: @"zip 打包失败"}];
         }
         return NO;
     }
@@ -1307,14 +2148,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (void)saveTerminalPage:(id)sender {
-    NSString *selected = self.terminalPopup.titleOfSelectedItem ?: @"Terminal";
-    if ([selected isEqualToString:@"iTerm2"]) {
-        self.settings[@"terminalPreference"] = @"iterm";
-    } else if ([selected isEqualToString:@"Warp"]) {
-        self.settings[@"terminalPreference"] = @"warp";
-    } else {
-        self.settings[@"terminalPreference"] = @"terminal";
-    }
+    self.settings[@"terminalPreference"] = self.terminalPopup.selectedItem.representedObject ?: @"terminal";
     [self saveSettings];
 }
 
@@ -1329,7 +2163,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (NSURL *)loginAgentURL {
-    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/com.liaowenbin.QuickRightMenu.plist"];
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/LaunchAgents/com.puncta.macos.plist"];
     return [NSURL fileURLWithPath:path];
 }
 
@@ -1347,7 +2181,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
          "<plist version=\"1.0\">\n"
          "<dict>\n"
          "  <key>Label</key>\n"
-         "  <string>com.liaowenbin.QuickRightMenu</string>\n"
+         "  <string>com.puncta.macos</string>\n"
          "  <key>ProgramArguments</key>\n"
          "  <array>\n"
          "    <string>/usr/bin/open</string>\n"
@@ -1421,20 +2255,13 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (void)openTerminalAtDirectory:(NSURL *)directory {
-    NSString *preference = self.settings[@"terminalPreference"] ?: @"terminal";
-    NSString *bundleIdentifier = @"com.apple.Terminal";
-    NSString *displayName = @"Terminal.app";
-    if ([preference isEqualToString:@"iterm"]) {
-        bundleIdentifier = @"com.googlecode.iterm2";
-        displayName = @"iTerm2.app";
-    } else if ([preference isEqualToString:@"warp"]) {
-        bundleIdentifier = @"dev.warp.Warp-Stable";
-        displayName = @"Warp.app";
+    NSDictionary *selected = QRTerminals().firstObject;
+    for (NSDictionary *terminal in QRTerminals()) {
+        if ([terminal[@"key"] isEqual:self.settings[@"terminalPreference"]]) selected = terminal;
     }
-
-    NSURL *terminalURL = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:bundleIdentifier];
+    NSURL *terminalURL = [NSWorkspace.sharedWorkspace URLForApplicationWithBundleIdentifier:selected[@"bundle"]];
     if (!terminalURL) {
-        [self showError:[NSString stringWithFormat:@"找不到 %@", displayName]];
+        [self showError:[NSString stringWithFormat:@"找不到 %@.app", selected[@"name"]]];
         return;
     }
 
@@ -1447,15 +2274,15 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
         if (error) {
             [self log:[NSString stringWithFormat:@"open terminal failed %@", error.localizedDescription ?: @"unknown"]];
             [self showError:[NSString stringWithFormat:@"打开终端失败：%@", error.localizedDescription ?: @"未知错误"]];
-            NSLog(@"QuickRightMenu open terminal failed: %@", error);
+            NSLog(@"Puncta open terminal failed: %@", error);
         }
     }];
 }
 
 - (void)log:(NSString *)message {
-    NSLog(@"QuickRightMenu App: %@", message);
+    NSLog(@"Puncta App: %@", message);
     NSString *line = [NSString stringWithFormat:@"%@ App: %@\n", [NSDate date], message];
-    NSURL *url = [NSURL fileURLWithPath:@"/tmp/QuickRightMenu.log"];
+    NSURL *url = [NSURL fileURLWithPath:@"/tmp/Puncta.log"];
     NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
     NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:url error:nil];
     if (handle) {
@@ -1496,65 +2323,115 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 }
 
 - (void)moveFeature:(NSButton *)sender {
-    NSPoint origin = self.menuScrollView.contentView.bounds.origin;
+    NSInteger index = [[[self featureRows] valueForKey:@"key"] indexOfObject:sender.identifier];
+    if (index != NSNotFound) [self moveFeatureKey:sender.identifier toIndex:index + sender.tag];
+}
+
+- (void)moveFeatureKey:(NSString *)key toIndex:(NSInteger)destination {
     NSMutableArray *order = [[[self featureRows] valueForKey:@"key"] mutableCopy];
-    NSInteger index = [order indexOfObject:sender.identifier], other = index + sender.tag;
-    if (index == NSNotFound || other < 0 || other >= order.count) return;
-    [order exchangeObjectAtIndex:index withObjectAtIndex:other];
+    NSInteger source = [order indexOfObject:key];
+    if (source == NSNotFound || destination < 0 || destination >= order.count || source == destination) return;
+    NSPoint origin = self.menuScrollView.contentView.bounds.origin;
+    [order removeObjectAtIndex:source];
+    [order insertObject:key atIndex:destination];
     self.settings[@"menuOrder"] = order;
     [self saveSettings];
     [self rebuildSettingsWindow];
     [self.menuScrollView.documentView scrollPoint:origin];
 }
 
-- (NSTextField *)inputWithValue:(NSString *)value label:(NSString *)label y:(CGFloat)y inView:(NSView *)root {
-    NSTextField *caption = [self labelWithText:label size:13 bold:NO color:NSColor.labelColor];
-    caption.frame = NSMakeRect(276, y, 170, 26); [root addSubview:caption];
-    NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(448, y, 388, 26)];
+- (NSTextField *)inputWithValue:(NSString *)value label:(NSString *)label placeholder:(NSString *)placeholder width:(CGFloat)width rowY:(CGFloat)rowY inView:(NSView *)container {
+    NSTextField *caption = [self labelWithText:label size:13 weight:NSFontWeightRegular color:NSColor.labelColor];
+    caption.frame = NSMakeRect(16, rowY + 17, 162, 18);
+    [container addSubview:caption];
+    NSTextField *input = [[NSTextField alloc] initWithFrame:NSMakeRect(188, rowY + 14, width, 24)];
     input.stringValue = value ?: @"";
+    input.placeholderString = placeholder ?: @"";
     [input setAccessibilityLabel:label];
-    [root addSubview:input];
+    [container addSubview:input];
     return input;
 }
 
 - (void)addPresetPageToView:(NSView *)root {
-    [self addPageTitle:@"图片处理组合" hint:@"保存常用设置，再从图片右键菜单一次执行。原图始终保留。" toView:root];
-    self.presetPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(276, 476, 330, 30)];
-    for (NSDictionary *preset in self.settings[@"imagePresets"]) [self.presetPopup addItemWithTitle:preset[@"name"]];
-    self.presetPopup.target = self; self.presetPopup.action = @selector(presetSelectionChanged:);
-    [self.presetPopup setAccessibilityLabel:@"已保存的处理组合"];
+    [self addPageTitle:@"图片批处理" hint:@"保存预设后，在访达中右键所选图片，选择「图片工具 → 图片批处理」。处理结果另存，原图保留。" toView:root];
+
+    NSArray *presets = [self.settings[@"imagePresets"] isKindOfClass:NSArray.class] ? self.settings[@"imagePresets"] : @[];
+    self.presetPopup = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(232, 471, 418, 26)];
+    for (NSDictionary *preset in presets) [self.presetPopup addItemWithTitle:preset[@"name"]];
+    self.presetPopup.target = self;
+    self.presetPopup.action = @selector(presetSelectionChanged:);
+    [self.presetPopup setAccessibilityLabel:@"已保存的图片批处理预设"];
     [root addSubview:self.presetPopup];
+
     NSButton *add = [NSButton buttonWithTitle:@"新建" target:self action:@selector(newPreset:)];
-    add.frame = NSMakeRect(620, 476, 88, 30); [root addSubview:add];
+    add.frame = NSMakeRect(660, 470, 82, 28);
+    [root addSubview:add];
+
     NSButton *remove = [NSButton buttonWithTitle:@"删除" target:self action:@selector(deletePreset:)];
-    remove.frame = NSMakeRect(720, 476, 88, 30); [root addSubview:remove];
-    self.presetName = [self inputWithValue:@"" label:@"组合名称" y:427 inView:root];
-    self.presetMaxSide = [self inputWithValue:@"1920" label:@"最长边 px（0 不缩放）" y:383 inView:root];
-    self.presetTargetMB = [self inputWithValue:@"1" label:@"目标 MB（0 不限）" y:339 inView:root];
-    NSTextField *format = [self labelWithText:@"输出格式" size:13 bold:NO color:NSColor.labelColor];
-    format.frame = NSMakeRect(276, 295, 170, 26); [root addSubview:format];
-    self.presetFormat = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(448, 295, 160, 28)];
+    remove.frame = NSMakeRect(750, 470, 82, 28);
+    remove.enabled = presets.count > 0;
+    [root addSubview:remove];
+
+    NSBox *card = [self settingsCardWithFrame:NSMakeRect(232, 90, 600, 366)];
+    [root addSubview:card];
+    NSView *content = card.contentView;
+
+    for (NSInteger i = 1; i < 7; i++) {
+        [self addCardSeparatorAtY:(i * 52) inset:16 toCard:card];
+    }
+
+    self.presetName = [self inputWithValue:@"" label:@"预设名称" placeholder:@"例如：准备上传" width:394 rowY:312 inView:content];
+    self.presetMaxSide = [self inputWithValue:@"1920" label:@"最长边（px）" placeholder:@"0 表示不缩放" width:144 rowY:260 inView:content];
+    NSTextField *sideUnit = [self labelWithText:@"px（0 表示不缩放）" size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    sideUnit.frame = NSMakeRect(342, 260 + 17, 240, 18);
+    [content addSubview:sideUnit];
+
+    self.presetTargetMB = [self inputWithValue:@"1" label:@"目标体积（MB）" placeholder:@"仅 JPEG，0 表示不限" width:144 rowY:208 inView:content];
+    NSTextField *mbUnit = [self labelWithText:@"MB（仅 JPEG，0 表示不限）" size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    mbUnit.frame = NSMakeRect(342, 208 + 17, 240, 18);
+    [content addSubview:mbUnit];
+
+    NSTextField *format = [self labelWithText:@"输出格式" size:13 weight:NSFontWeightRegular color:NSColor.labelColor];
+    format.frame = NSMakeRect(16, 156 + 17, 162, 18);
+    [content addSubview:format];
+    self.presetFormat = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(188, 156 + 13, 144, 26)];
     [self.presetFormat addItemsWithTitles:@[@"JPEG", @"PNG"]];
-    [self.presetFormat setAccessibilityLabel:@"输出格式"]; [root addSubview:self.presetFormat];
+    [self.presetFormat setAccessibilityLabel:@"输出格式"];
+    [content addSubview:self.presetFormat];
+
+    NSTextField *metadataLabel = [self labelWithText:@"元数据" size:13 weight:NSFontWeightRegular color:NSColor.labelColor];
+    metadataLabel.frame = NSMakeRect(16, 104 + 17, 162, 18);
+    [content addSubview:metadataLabel];
     self.presetStripMetadata = [NSButton checkboxWithTitle:@"去除定位、相机等元数据" target:nil action:nil];
-    self.presetStripMetadata.frame = NSMakeRect(448, 251, 385, 28); [root addSubview:self.presetStripMetadata];
-    self.presetWatermark = [self inputWithValue:@"" label:@"水印文字（可留空）" y:207 inView:root];
-    self.presetDirectory = [self inputWithValue:@"" label:@"输出文件夹" y:163 inView:root];
-    self.presetDirectory.editable = NO; self.presetDirectory.selectable = YES;
-    self.presetDirectory.placeholderString = @"原文件旁的“已处理”文件夹";
-    NSButton *choose = [NSButton buttonWithTitle:@"选择输出目录…" target:self action:@selector(choosePresetDirectory:)];
-    choose.frame = NSMakeRect(448, 117, 155, 30); [root addSubview:choose];
-    NSButton *clear = [NSButton buttonWithTitle:@"恢复原文件旁" target:self action:@selector(clearPresetDirectory:)];
-    clear.frame = NSMakeRect(615, 117, 150, 30); [root addSubview:clear];
-    NSButton *save = [NSButton buttonWithTitle:@"保存组合" target:self action:@selector(savePreset:)];
-    save.frame = NSMakeRect(276, 56, 115, 34); [root addSubview:save];
-    NSTextField *hint = [self labelWithText:@"目标体积仅用于 JPEG；必要时会继续降低尺寸和画质。" size:11 bold:NO color:NSColor.secondaryLabelColor];
-    hint.frame = NSMakeRect(408, 57, 440, 34); [root addSubview:hint];
+    self.presetStripMetadata.frame = NSMakeRect(188, 104 + 15, 380, 22);
+    [content addSubview:self.presetStripMetadata];
+
+    self.presetWatermark = [self inputWithValue:@"" label:@"水印文字" placeholder:@"可留空" width:394 rowY:52 inView:content];
+    self.presetDirectory = [self inputWithValue:@"" label:@"输出文件夹" placeholder:@"原文件旁的「已处理」" width:242 rowY:0 inView:content];
+    self.presetDirectory.editable = NO;
+    self.presetDirectory.selectable = YES;
+
+    NSButton *choose = [NSButton buttonWithTitle:@"选择…" target:self action:@selector(choosePresetDirectory:)];
+    choose.frame = NSMakeRect(438, 13, 70, 26);
+    [content addSubview:choose];
+
+    NSButton *clear = [NSButton buttonWithTitle:@"重置" target:self action:@selector(clearPresetDirectory:)];
+    clear.frame = NSMakeRect(514, 13, 68, 26);
+    [content addSubview:clear];
+
+    NSButton *save = [NSButton buttonWithTitle:@"保存预设" target:self action:@selector(savePreset:)];
+    save.frame = NSMakeRect(232, 42, 98, 28);
+    [root addSubview:save];
+
+    NSTextField *hint = [self labelWithText:@"目标体积仅适用于 JPEG，必要时自动降低尺寸和画质。" size:12 weight:NSFontWeightRegular color:NSColor.secondaryLabelColor];
+    hint.frame = NSMakeRect(344, 48, 488, 16);
+    [root addSubview:hint];
+
     [self presetSelectionChanged:nil];
 }
 
 - (void)populatePreset:(NSDictionary *)preset {
-    self.presetName.stringValue = preset[@"name"] ?: @"新组合";
+    self.presetName.stringValue = preset[@"name"] ?: @"新预设";
     self.presetMaxSide.stringValue = [preset[@"maxSide"] stringValue] ?: @"1920";
     self.presetTargetMB.stringValue = [NSString stringWithFormat:@"%g", [preset[@"targetBytes"] doubleValue] / 1000000.0];
     [self.presetFormat selectItemAtIndex:[preset[@"format"] isEqualToString:@"png"] ? 1 : 0];
@@ -1571,7 +2448,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
 
 - (void)newPreset:(id)sender {
     [self.presetPopup selectItem:nil];
-    [self populatePreset:@{@"name": @"新组合", @"maxSide": @1920, @"targetBytes": @1000000, @"stripMetadata": @YES}];
+    [self populatePreset:@{@"name": @"新预设", @"maxSide": @1920, @"targetBytes": @1000000, @"stripMetadata": @YES}];
 }
 
 - (void)deletePreset:(id)sender {
@@ -1597,7 +2474,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     if (!name.length || ![sideScanner scanInteger:&side] || !sideScanner.isAtEnd || side < 0 || side > 30000 ||
         ![mbScanner scanDouble:&megabytes] || !mbScanner.isAtEnd || !isfinite(megabytes) || megabytes < 0 || megabytes > 100 ||
         (megabytes > 0 && megabytes < 0.01) || self.presetWatermark.stringValue.length > 120) {
-        [self showError:@"请输入组合名称、0–30000 的整数尺寸和 0 或 0.01–100 MB 的目标体积；水印最多 120 字。"]; return;
+        [self showError:@"请输入预设名称、0–30000 的整数尺寸和 0 或 0.01–100 MB 的目标体积；水印最多 120 字。"]; return;
     }
     NSString *format = self.presetFormat.indexOfSelectedItem == 1 ? @"png" : @"jpg";
     if (megabytes > 0 && [format isEqualToString:@"png"]) { [self showError:@"PNG 请把目标 MB 设为 0，或改为 JPEG。"]; return; }
@@ -1606,7 +2483,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
                               @"watermark": self.presetWatermark.stringValue, @"directory": self.presetDirectory.stringValue};
     NSMutableArray *presets = [self.settings[@"imagePresets"] mutableCopy];
     NSInteger index = self.presetPopup.indexOfSelectedItem;
-    for (NSUInteger i = 0; i < presets.count; i++) if (i != index && [presets[i][@"name"] isEqualToString:name]) { [self showError:@"已有同名组合，请使用不同名称。"]; return; }
+    for (NSUInteger i = 0; i < presets.count; i++) if (i != index && [presets[i][@"name"] isEqualToString:name]) { [self showError:@"已有同名预设，请使用不同名称。"]; return; }
     if (index >= 0 && index < presets.count) presets[index] = preset; else [presets addObject:preset];
     self.settings[@"imagePresets"] = presets;
     [self saveSettings]; [self rebuildSettingsWindow];
@@ -1779,18 +2656,101 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     self.settings[@"preferredApplication"] = url.path; [self saveSettings]; [self rebuildSettingsWindow];
 }
 
-- (void)openPaths:(NSArray<NSString *> *)paths directory:(NSURL *)directory action:(NSString *)action {
+- (void)clearPreferredApplication:(id)sender {
+    self.settings[@"preferredApplication"] = @"";
+    [self saveSettings];
+    [self rebuildSettingsWindow];
+}
+
+- (void)addCustomOpenApplication:(id)sender {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.title = @"选择要添加到右键菜单的应用";
+    panel.prompt = @"添加";
+    panel.allowedContentTypes = @[UTTypeApplicationBundle];
+    panel.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
+    panel.allowsMultipleSelection = YES;
+    [panel beginSheetModalForWindow:self.settingsWindow completionHandler:^(NSModalResponse result) {
+        if (result != NSModalResponseOK) return;
+        NSUInteger added = 0;
+        for (NSURL *url in panel.URLs) {
+            if ([self registerOpenApplication:url]) added++;
+        }
+        if (!added) {
+            [self showInfo:@"所选应用已在右键菜单中" details:@"可在列表顶部管理已添加的应用。"];
+            return;
+        }
+        [self saveSettings];
+        [self rebuildSettingsWindow];
+    }];
+}
+
+- (BOOL)registerOpenApplication:(NSURL *)url {
+    NSString *path = url.standardizedURL.path;
+    NSString *identifier = [NSBundle bundleWithURL:url].bundleIdentifier ?: @"";
+    NSMutableArray *applications = [self.settings[@"customOpenApplications"] mutableCopy];
+    for (NSDictionary *application in applications) {
+        if ([application[@"path"] isEqual:path] || (identifier.length && [application[@"bundleIdentifier"] isEqual:identifier])) return NO;
+    }
+    [applications addObject:@{
+        @"id": NSUUID.UUID.UUIDString,
+        @"name": [self applicationDisplayNameAtURL:url],
+        @"path": path,
+        @"bundleIdentifier": identifier
+    }];
+    self.settings[@"customOpenApplications"] = applications;
+    return YES;
+}
+
+- (void)removeCustomOpenApplication:(NSButton *)sender {
+    NSMutableArray<NSDictionary *> *applications = [self.settings[@"customOpenApplications"] mutableCopy] ?: [NSMutableArray array];
+    NSIndexSet *matches = [applications indexesOfObjectsPassingTest:^BOOL(NSDictionary *application, NSUInteger index, BOOL *stop) {
+        return [application[@"id"] isEqualToString:sender.identifier];
+    }];
+    if (matches.count == 0) return;
+    [applications removeObjectsAtIndexes:matches];
+    self.settings[@"customOpenApplications"] = applications;
+    [self saveSettings];
+    [self rebuildSettingsWindow];
+}
+
+- (NSDictionary *)customOpenApplicationForIdentifier:(NSString *)identifier {
+    if (![identifier isKindOfClass:NSString.class] || identifier.length == 0) return nil;
+    for (NSDictionary *application in self.settings[@"customOpenApplications"]) {
+        if ([application[@"id"] isEqualToString:identifier]) return application;
+    }
+    return nil;
+}
+
+- (void)openPaths:(NSArray<NSString *> *)paths directory:(NSURL *)directory action:(NSString *)action customApplicationID:(NSString *)customApplicationID {
     NSURL *application = nil;
-    if ([action isEqualToString:@"open-choose"]) application = [self chooseApplication];
-    else if ([action isEqualToString:@"open-preferred"]) {
+    if ([action isEqualToString:@"open-choose"]) {
+        application = [self chooseApplication];
+        if (!application) return;
+    } else if ([action isEqualToString:@"open-custom"]) {
+        NSDictionary *record = [self customOpenApplicationForIdentifier:customApplicationID];
+        NSURL *customURL = [record[@"path"] isKindOfClass:NSString.class] ? [NSURL fileURLWithPath:record[@"path"]] : nil;
+        if (!record || ![self isValidApplicationURL:customURL]) {
+            [self showError:@"这个指定应用已不可用，请在“设置 → 打开方式”中移除后重新添加。"];
+            return;
+        }
+        application = customURL;
+    } else if ([action isEqualToString:@"open-preferred"]) {
         NSString *path = self.settings[@"preferredApplication"];
-        if (path.length) application = [NSURL fileURLWithPath:path];
-        else { application = [self chooseApplication]; if (application) { self.settings[@"preferredApplication"] = application.path; [self saveSettings]; } }
+        if (path.length) {
+            application = [NSURL fileURLWithPath:path];
+            if (![self isValidApplicationURL:application]) {
+                [self showError:@"常用应用已不可用，请在“设置 → 打开方式”中重新选择。"];
+                return;
+            }
+        } else {
+            application = [self chooseApplication];
+            if (!application) return;
+            self.settings[@"preferredApplication"] = application.path;
+            [self saveSettings];
+        }
     } else application = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:[action isEqualToString:@"open-vscode"] ? @"com.microsoft.VSCode" : @"com.todesktop.230313mzl4w4u92"];
-    if (!application) { if (![action isEqualToString:@"open-choose"]) [self showError:@"未找到所选应用。可以在设置 → 打开方式中选择已安装的应用。"]; return; }
-    NSMutableArray *urls = [NSMutableArray array];
-    for (NSString *path in paths) [urls addObject:[NSURL fileURLWithPath:path]];
-    if (!urls.count) [urls addObject:directory];
+    if (!application) { [self showError:@"未找到所选应用。可以在设置 → 打开方式中选择已安装的应用。"]; return; }
+    NSArray *urls = QROpenTargets(paths, directory, application);
     NSWorkspaceOpenConfiguration *config = [NSWorkspaceOpenConfiguration configuration]; config.activates = YES;
     [[NSWorkspace sharedWorkspace] openURLs:urls withApplicationAtURL:application configuration:config completionHandler:^(NSRunningApplication *app, NSError *error) {
         if (error) [self showError:error.localizedDescription];
@@ -1875,7 +2835,7 @@ static NSString * const QRReleasesURL = @"https://github.com/weaiw/QuickRightMen
     NSString *title = @"处理图片";
     if ([action isEqualToString:@"workflow-run"]) {
         NSArray *presets = self.settings[@"imagePresets"];
-        NSInteger index = [self chooseEntry:presets title:@"运行图片处理组合"];
+        NSInteger index = [self chooseEntry:presets title:@"图片批处理"];
         if (index < 0) return;
         options = [presets[index] mutableCopy]; options[@"subfolder"] = @YES; title = options[@"name"];
     } else if ([action isEqualToString:@"image-resize"]) { options[@"maxSide"] = @1920; options[@"format"] = @"png"; }

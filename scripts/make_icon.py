@@ -1,5 +1,5 @@
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter
 import io
 import shutil
 import struct
@@ -23,13 +23,7 @@ def draw_icon(size: int) -> Image.Image:
 
     for y in range(size):
         t = y / max(size - 1, 1)
-        x_mix = 0.18
-        color = (
-            int(52 + 100 * t + 24 * x_mix),
-            int(173 - 76 * t),
-            int(240 - 12 * t),
-            255,
-        )
+        color = (int(19 + 13 * t), int(35 - 12 * t), int(64 - 5 * t), 255)
         draw.line([(0, y), (size, y)], fill=color)
 
     outer_mask = Image.new("L", (size, size), 0)
@@ -38,8 +32,8 @@ def draw_icon(size: int) -> Image.Image:
 
     glow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     glow_draw = ImageDraw.Draw(glow)
-    glow_draw.ellipse([int(-150 * scale), int(-110 * scale), int(590 * scale), int(560 * scale)], fill=(108, 223, 255, 78))
-    glow_draw.ellipse([int(360 * scale), int(360 * scale), int(1190 * scale), int(1160 * scale)], fill=(131, 82, 235, 95))
+    glow_draw.ellipse([int(190 * scale), int(170 * scale), int(830 * scale), int(810 * scale)], fill=(57, 194, 255, 96))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=max(1, int(82 * scale))))
     image.alpha_composite(glow)
 
     inset = int(150 * scale)
@@ -53,25 +47,22 @@ def draw_icon(size: int) -> Image.Image:
         width=max(1, int(5 * scale)),
     )
 
-    try:
-        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial Bold.ttf", int(485 * scale))
-    except Exception:
-        font = ImageFont.load_default()
-    text = "Q"
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tx = (size - (bbox[2] - bbox[0])) / 2 - int(7 * scale)
-    ty = (size - (bbox[3] - bbox[1])) / 2 - int(70 * scale)
-    draw.text((tx, ty), text, fill=(250, 253, 255, 255), font=font)
+    center = size / 2
+    ring_radius = int(238 * scale)
+    ring_bounds = [center - ring_radius, center - ring_radius, center + ring_radius, center + ring_radius]
+    draw.ellipse(ring_bounds, outline=(193, 237, 255, 238), width=max(2, int(38 * scale)))
 
-    badge = int(255 * scale)
-    draw.ellipse(
-        [size - badge - int(24 * scale), size - badge - int(24 * scale), size + int(78 * scale), size + int(78 * scale)],
-        fill=(255, 202, 68, 255),
-    )
-    draw.ellipse(
-        [size - int(170 * scale), size - int(170 * scale), size - int(92 * scale), size - int(92 * scale)],
-        fill=(255, 232, 142, 210),
-    )
+    point_radius = int(94 * scale)
+    point_bounds = [center - point_radius, center - point_radius, center + point_radius, center + point_radius]
+    draw.ellipse(point_bounds, fill=(66, 213, 255, 255))
+    highlight_radius = int(29 * scale)
+    highlight_bounds = [
+        center - highlight_radius - int(19 * scale),
+        center - highlight_radius - int(22 * scale),
+        center + highlight_radius - int(19 * scale),
+        center + highlight_radius - int(22 * scale),
+    ]
+    draw.ellipse(highlight_bounds, fill=(236, 251, 255, 245))
     return image
 
 base = draw_icon(1024)
