@@ -22,6 +22,10 @@ Puncta 是一款 macOS 访达右键菜单工具。你可以在访达里快速新
 
 ## 界面截图
 
+### 访达右键菜单
+
+![访达中实际显示的右键菜单和「新建文件」子菜单](docs/screenshots/finder-context-menu.png)
+
 ### 右键菜单设置
 
 ![在设置中启用、置顶和拖动排序访达菜单功能](docs/screenshots/menu-settings.png)

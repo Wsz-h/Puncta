@@ -35,6 +35,10 @@ See [`FEATURES.md`](FEATURES.md) for the current development feature inventory a
 
 ## Screenshots
 
+### Finder context menu
+
+![Actual Finder context menu beside its expanded New File submenu](docs/screenshots/finder-context-menu.png)
+
 ### Finder menu settings
 
 ![Enable, pin, and drag to reorder Finder context menu actions](docs/screenshots/menu-settings.png)
