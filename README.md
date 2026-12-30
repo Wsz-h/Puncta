@@ -1,5 +1,7 @@
 # Puncta
 
+English · [简体中文](README.zh-CN.md)
+
 **Curated actions, right where you need them.**
 
 Puncta is a macOS Finder right-click utility for file creation, paths, file operations, image and PDF tools, text utilities, and developer shortcuts. A small menu bar app handles actions requested by a Finder Sync extension.
@@ -30,6 +32,20 @@ Download the DMG for **Apple Silicon Macs running macOS 13 or later** from [GitH
 - Run batch operations in the background with cancellation and per-item results
 
 See [`FEATURES.md`](FEATURES.md) for the current development feature inventory and behavior details.
+
+## Screenshots
+
+### Finder menu settings
+
+![Enable, pin, and drag to reorder Finder context menu actions](docs/screenshots/menu-settings.png)
+
+### File templates
+
+![Edit the default Markdown template and import file or folder templates](docs/screenshots/file-templates.png)
+
+### Batch image processing
+
+![Configure resizing, compression, metadata removal, and watermark presets in dark mode](docs/screenshots/image-batch.png)
 
 ## Build
 
